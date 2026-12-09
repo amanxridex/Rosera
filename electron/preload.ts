@@ -33,6 +33,13 @@ import type {
   RecorderState,
   WorkflowDefinition,
   WorkflowExecutionReport,
+  ExtractionTemplate,
+  PageStructureReport,
+  VisualSelectionResult,
+  ExtractionQualityStats,
+  ExtractionJobProgress,
+  ExtractionRunRecord,
+  DatasetExportFormat,
   SearchResponse,
   ViewportBounds,
 } from './types';
@@ -316,6 +323,85 @@ const roseraAPI = {
     const listener = (_e: Electron.IpcRendererEvent, rep: WorkflowExecutionReport) => callback(rep);
     ipcRenderer.on('workflow:execution-updated', listener);
     return () => ipcRenderer.removeListener('workflow:execution-updated', listener);
+  },
+
+  // Visual Data Extraction Engine
+  analyzePageStructure: (tabId: string): Promise<PageStructureReport | null> =>
+    ipcRenderer.invoke('extraction:analyze', tabId),
+  runVisualSelector: (tabId: string): Promise<VisualSelectionResult> =>
+    ipcRenderer.invoke('extraction:visual-select', tabId),
+  previewExtraction: (
+    tabId: string,
+    template: ExtractionTemplate
+  ): Promise<{ records: Array<Record<string, unknown>>; stats: ExtractionQualityStats; error?: string }> =>
+    ipcRenderer.invoke('extraction:preview', tabId, template),
+  runExtractionJob: (
+    template: ExtractionTemplate,
+    options: { targetTabId: string | null; batchUrls?: string[]; concurrency?: number; maxPagesOverride?: number }
+  ): Promise<ExtractionJobProgress> => ipcRenderer.invoke('extraction:run-job', template, options),
+  pauseExtractionJob: (jobId: string, paused: boolean): Promise<void> =>
+    ipcRenderer.invoke('extraction:pause-job', jobId, paused),
+  cancelExtractionJob: (jobId: string): Promise<void> =>
+    ipcRenderer.invoke('extraction:cancel-job', jobId),
+  exportDataset: (
+    records: Array<Record<string, unknown>>,
+    format: DatasetExportFormat,
+    defaultName: string
+  ): Promise<{ ok: boolean; filePath?: string; error?: string }> =>
+    ipcRenderer.invoke('extraction:export', records, format, defaultName),
+  listExtractionTemplates: (): Promise<ExtractionTemplate[]> =>
+    ipcRenderer.invoke('extraction:templates-list'),
+  saveExtractionTemplate: (tpl: ExtractionTemplate): Promise<ExtractionTemplate[]> =>
+    ipcRenderer.invoke('extraction:templates-save', tpl),
+  deleteExtractionTemplate: (id: string): Promise<ExtractionTemplate[]> =>
+    ipcRenderer.invoke('extraction:templates-delete', id),
+  listExtractionRuns: (): Promise<ExtractionRunRecord[]> =>
+    ipcRenderer.invoke('extraction:runs-list'),
+  onExtractionJobProgress: (callback: (prog: ExtractionJobProgress) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, prog: ExtractionJobProgress) => callback(prog);
+    ipcRenderer.on('extraction:job-progress', listener);
+    return () => ipcRenderer.removeListener('extraction:job-progress', listener);
+  },
+
+  scraper: {
+    runTemplate: async (
+      nameOrId: string,
+      opts?: { url?: string; maxPages?: number }
+    ): Promise<ExtractionJobProgress | null> => {
+      const list: ExtractionTemplate[] = await ipcRenderer.invoke('extraction:templates-list');
+      const tpl = list.find(
+        (t) => t.id === nameOrId || t.name.toLowerCase() === nameOrId.toLowerCase()
+      );
+      if (!tpl) return null;
+      return ipcRenderer.invoke('extraction:run-job', tpl, {
+        targetTabId: null,
+        batchUrls: opts?.url ? [opts.url] : undefined,
+        maxPagesOverride: opts?.maxPages,
+      });
+    },
+  },
+  files: {
+    export: (
+      filename: string,
+      records: Array<Record<string, unknown>>
+    ): Promise<{ ok: boolean; filePath?: string; error?: string }> => {
+      const ext = filename.split('.').pop()?.toLowerCase() || 'json';
+      const fmtMap: Record<string, DatasetExportFormat> = {
+        json: 'json',
+        jsonl: 'jsonl',
+        csv: 'csv',
+        tsv: 'tsv',
+        xlsx: 'xlsx',
+        md: 'markdown',
+        html: 'html',
+        sqlite: 'sqlite',
+        db: 'sqlite',
+        xml: 'xml',
+      };
+      const fmt = fmtMap[ext] ?? 'json';
+      const base = filename.replace(/\.[^.]+$/, '');
+      return ipcRenderer.invoke('extraction:export', records, fmt, base);
+    },
   },
 
   onStateChange: (callback: (state: BrowserState) => void): (() => void) => {

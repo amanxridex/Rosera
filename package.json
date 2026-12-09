@@ -1,6 +1,6 @@
 {
   "name": "rosera-browser",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Rosera Browser — Chromium-powered power browser with Obscura stealth, tracker blocking, and scraper superpowers",
   "main": "dist-electron/main.js",
   "scripts": {

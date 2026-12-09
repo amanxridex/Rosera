@@ -220,3 +220,19 @@ export type {
   WorkflowExecutionReport,
   RecorderState,
 } from './workflow-types';
+
+export type {
+  ExtractionFieldType,
+  TransformOp,
+  TransformRule,
+  ExtractionField,
+  PaginationConfig,
+  NestedLevelConfig,
+  ExtractionTemplate,
+  PageStructureReport,
+  VisualSelectionResult,
+  ExtractionQualityStats,
+  ExtractionJobProgress,
+  ExtractionRunRecord,
+  DatasetExportFormat,
+} from './extraction-types';

@@ -14,6 +14,12 @@ import type { HttpMethod, ReplayRequest, ReplayResponse } from './replay-types';
 import type { RealtimeSnapshot } from './realtime-types';
 import type { StorageOverview } from './storage-types';
 import type { WorkflowDefinition, WorkflowExecutionReport } from './workflow-types';
+import type {
+  ExtractionJobProgress,
+  ExtractionRunRecord,
+  ExtractionTemplate,
+  PageStructureReport,
+} from './extraction-types';
 
 export interface McpBridge {
   getActiveWebContents: () => WebContents | null;
@@ -31,6 +37,10 @@ export interface McpBridge {
   runWorkflowById: (id: string) => Promise<WorkflowExecutionReport | null>;
   controlWorkflow: (executionId: string, action: 'pause' | 'resume' | 'cancel') => void;
   getWorkflowReports: () => WorkflowExecutionReport[];
+  analyzePageStructure: (tabId: string) => Promise<PageStructureReport | null>;
+  listExtractionTemplates: () => ExtractionTemplate[];
+  runExtractionTemplate: (idOrName: string, maxPages?: number) => Promise<ExtractionJobProgress | null>;
+  listExtractionRuns: () => ExtractionRunRecord[];
 }
 
 const MCP_TOOLS = [
@@ -210,6 +220,33 @@ const MCP_TOOLS = [
   {
     name: 'browser_workflow_reports',
     description: 'Retrieve saved workflow execution reports.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_extraction_analyze',
+    description: 'Analyze active page DOM structure (regions, repeating containers, tables, pagination hints, metadata).',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_extraction_templates',
+    description: 'List saved Visual Data Extraction templates.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'browser_extraction_run',
+    description: 'Execute a saved Visual Data Extraction template by ID or name on the active tab.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        templateId: { type: 'string' },
+        maxPages: { type: 'number' },
+      },
+      required: ['templateId'],
+    },
+  },
+  {
+    name: 'browser_extraction_runs',
+    description: 'List saved Visual Data Extraction run history.',
     inputSchema: { type: 'object', properties: {} },
   },
 ];
@@ -411,6 +448,35 @@ export function startMcpServer(bridge: McpBridge, port = 8765): http.Server {
           }
           if (name === 'browser_workflow_reports') {
             sendResult({ content: [{ type: 'text', text: JSON.stringify(bridge.getWorkflowReports(), null, 2) }] });
+            return;
+          }
+          if (name === 'browser_extraction_analyze') {
+            if (!tabId) {
+              sendResult({ isError: true, content: [{ type: 'text', text: 'No active tab.' }] });
+              return;
+            }
+            const report = await bridge.analyzePageStructure(tabId);
+            sendResult({ content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] });
+            return;
+          }
+          if (name === 'browser_extraction_templates') {
+            sendResult({ content: [{ type: 'text', text: JSON.stringify(bridge.listExtractionTemplates(), null, 2) }] });
+            return;
+          }
+          if (name === 'browser_extraction_run') {
+            const out = await bridge.runExtractionTemplate(
+              String(args.templateId ?? ''),
+              args.maxPages ? Number(args.maxPages) : undefined
+            );
+            if (!out) {
+              sendResult({ isError: true, content: [{ type: 'text', text: 'Extraction template not found.' }] });
+              return;
+            }
+            sendResult({ content: [{ type: 'text', text: JSON.stringify(out, null, 2) }] });
+            return;
+          }
+          if (name === 'browser_extraction_runs') {
+            sendResult({ content: [{ type: 'text', text: JSON.stringify(bridge.listExtractionRuns(), null, 2) }] });
             return;
           }
 

@@ -22,6 +22,7 @@ import { SearchPage } from './components/SearchPage';
 import { SplashScreen } from './components/SplashScreen';
 import { StorageExplorer } from './components/StorageExplorer';
 import { WorkflowStudio } from './components/WorkflowStudio';
+import { ExtractionStudio } from './components/ExtractionStudio';
 import type {
   BrowserState,
   PagePayloadsResult,
@@ -53,6 +54,7 @@ export const App: React.FC = () => {
   const [realtimeOpen, setRealtimeOpen] = useState(false);
   const [storageOpen, setStorageOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
+  const [extractionOpen, setExtractionOpen] = useState(false);
   const [recorder, setRecorder] = useState<RecorderState>({
     status: 'idle',
     startedAt: null,
@@ -107,6 +109,8 @@ export const App: React.FC = () => {
         setStorageOpen(true);
       } else if (action === 'open-workflow-studio') {
         setWorkflowOpen(true);
+      } else if (action === 'open-extraction-studio') {
+        setExtractionOpen(true);
       }
     });
 
@@ -171,7 +175,8 @@ export const App: React.FC = () => {
         replayOpen ||
         realtimeOpen ||
         storageOpen ||
-        workflowOpen,
+        workflowOpen ||
+        extractionOpen,
     };
     const key = JSON.stringify(bounds);
     if (key === lastBoundsKeyRef.current) return;
@@ -186,6 +191,7 @@ export const App: React.FC = () => {
     realtimeOpen,
     storageOpen,
     workflowOpen,
+    extractionOpen,
   ]);
 
   useEffect(() => {
@@ -710,6 +716,7 @@ export const App: React.FC = () => {
               onOpenRealtime={() => setRealtimeOpen(true)}
               onOpenStorage={() => setStorageOpen(true)}
               onOpenWorkflow={() => setWorkflowOpen(true)}
+              onOpenExtraction={() => setExtractionOpen(true)}
               onOpenReplay={(r) => {
                 setReplayInitialReq(r ?? null);
                 setReplayOpen(true);
@@ -732,6 +739,7 @@ export const App: React.FC = () => {
               json={pickedData.json}
               onClose={() => setRightPanel('none')}
               onRepick={handleStartPicker}
+              onOpenExtraction={() => setExtractionOpen(true)}
               onAskAgent={(promptText) => {
                 setAgentPendingPrompt({ id: Date.now(), text: promptText });
                 setRightPanel('agent');
@@ -771,6 +779,7 @@ export const App: React.FC = () => {
         onOpenRealtime={() => setRealtimeOpen(true)}
         onOpenStorage={() => setStorageOpen(true)}
         onOpenWorkflow={() => setWorkflowOpen(true)}
+        onOpenExtraction={() => setExtractionOpen(true)}
       />
 
       <ReplayStudio
@@ -801,6 +810,17 @@ export const App: React.FC = () => {
         activeTabId={activeTab?.id ?? null}
         recorder={recorder}
         onClose={() => setWorkflowOpen(false)}
+        onAskAgent={(promptText) => {
+          setAgentPendingPrompt({ id: Date.now(), text: promptText });
+          setRightPanel('agent');
+        }}
+      />
+
+      <ExtractionStudio
+        open={extractionOpen}
+        activeTabId={activeTab?.id ?? null}
+        activeUrl={activeTab?.url || ''}
+        onClose={() => setExtractionOpen(false)}
         onAskAgent={(promptText) => {
           setAgentPendingPrompt({ id: Date.now(), text: promptText });
           setRightPanel('agent');

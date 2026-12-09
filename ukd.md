@@ -141,3 +141,58 @@ Implemented the **Storage Explorer** end-to-end inside **Rosera Browser**.
 
 after prompt 4 
 
+Created workflow-types.ts
+Created recorder-script.ts
+Created workflow-engine.ts
+Edited types.ts
+Edited preload.ts
+Edited agent.ts
+Edited mcp-server.ts
+Editing main.ts
+Edited main.ts
+Edited types.ts
+Created workflow-codegen.ts
+Created WorkflowStudio.tsx
+Edited InspectorPanel.tsx
+Edited CommandPalette.tsx
+Edited App.tsx
+Edited styles.css
+Edited package.json
+Ran typecheck and build Action Recorder & Workflow Engine
+
+Running TypeScript check and production build for **Action Recorder & Workflow Engine (`v0.4.0`)**.
+
+Ran run functional tests on Workflow Recorder & Replay Engine
+
+Implemented the **Browser Action Recorder and Replay Engine** end-to-end inside **Rosera Browser (`v0.4.0`)**.
+
+### Implemented Capabilities
+1. **Universal Browser Action Recording ([electron/recorder-script.ts](file:///c:/Users/User/Rosera/electron/recorder-script.ts), [electron/main.ts](file:///c:/Users/User/Rosera/electron/main.ts)):**
+   - Captures clicks, double-clicks, right-clicks, debounced text input, keyboard shortcuts, `<select>` changes, checkbox/radio toggles, file input names, form submissions, debounced scrolling, and drag-and-drop across tabs and navigations (`did-finish-load` auto-reattach + clean teardown on stop/pause).
+   - Sensitive inputs (`password`, card/OTP/secret/token fields) are never recorded literally — substituted with `{{user_input}}`.
+   - Generates ranked fallback selectors (`#id`, `[data-testid]`/`[name]`, `[aria-label]`, semantic CSS, `text=`, `xpath=`) and pierces Shadow DOM and accessible same-origin `iframe`s during replay.
+2. **Shared Automation Execution Engine & Debugger ([electron/workflow-engine.ts](file:///c:/Users/User/Rosera/electron/workflow-engine.ts), [electron/workflow-types.ts](file:///c:/Users/User/Rosera/electron/workflow-types.ts)):**
+   - **Replay & Debugger:** Full run, single-step, run-from-step, step-mode, breakpoints, pause/resume/step-over/cancel, configurable speed, bounded timeouts, retries, and `stop` / `continue` / `retry` error policies.
+   - **Intelligent Waiting:** `appear`, `disappear`, `visible`, `clickable`, `text`, `url`, `navigation`, `network_request`, `network_response`, `dom`, and `delay`.
+   - **Programmable Logic & Multi-Tab:** `if`/`else`, `loop` (bounded), `call_workflow` (nested), `{{variable}}` interpolation, `new_tab` / `switch_tab` / `close_tab` via `tabAlias`.
+   - **Integrated Extraction, APIs & Assertions:** Reuses `HTML_TO_MARKDOWN_JS`, `EXTRACT_LINKS_JS`, `buildSelectorExtractJS`, `python_extractor.py`, `capturePage()`, `printToPDF()`, and `executeReplayRequest` from Replay Studio, plus element/title/URL/count/variable assertions.
+   - **Library & Reports:** Local persistence (`rosera-workflows.json`, `rosera-workflow-reports.json`) with folders, tags, versioning, and JSON report export.
+3. **UI, Codegen, Agent & MCP ([WorkflowStudio.tsx](file:///c:/Users/User/Rosera/src/components/WorkflowStudio.tsx), [workflow-codegen.ts](file:///c:/Users/User/Rosera/src/utils/workflow-codegen.ts), [electron/mcp-server.ts](file:///c:/Users/User/Rosera/electron/mcp-server.ts), [electron/agent.ts](file:///c:/Users/User/Rosera/electron/agent.ts)):**
+   - 9-tab studio (`Recorder`, `Workflow Editor`, `Replay Controls`, `Debugger`, `Variables`, `Data Output`, `Workflow Library`, `Execution History`, `Code Export`) + floating **REC** bar while recording.
+   - 6-target codegen: **Playwright TS**, **Playwright JS**, **Playwright Python**, **Puppeteer**, **Selenium Python**, and **Rosera JSON v1.0**.
+   - Accessible via **Tools** header (`Recorder`), **Command Palette** (`Ctrl+K`), **Rosera Agent** (`open_workflow_studio`, `run_workflow`), and **MCP Server** (`browser_workflow_list`, `browser_workflow_run`, `browser_workflow_control`, `browser_workflow_reports`).
+
+### Test Results
+- `npm run typecheck` and `npm run build` passed with exit code `0`.
+- Node functional test against `dist-electron/workflow-engine.js` verified:
+  - Recording lifecycle (`start`, `pause`, `resume`, `stop`, `cancel`) and `input` deduplication.
+  - `{{variable}}` interpolation, `navigate`, `input`, `extract`, `assert` (`url_matches`), multi-tab (`new_tab` + `close_tab` via `tabAlias`), and mid-flight `cancelWorkflowExecution` (`ALL WORKFLOW RECORDER & REPLAY TESTS PASSED`).
+
+### Known Limitations
+- **Cross-origin `iframe`s:** Chromium's Same-Origin Policy prevents `contentDocument` access inside cross-origin iframes from `executeJavaScript`.
+- **Full GUI Live Recording Run:** The headless test validated the engine state machine and execution loop; interactive DOM recording on a live webpage requires launching `npm start` in `c:\Users\User\Rosera`.
+
+after prompt 6 
+
+
+

@@ -15,6 +15,7 @@ interface CommandPaletteProps {
   onOpenRealtime: () => void;
   onOpenStorage: () => void;
   onOpenWorkflow: () => void;
+  onOpenExtraction: () => void;
 }
 
 interface PaletteItem {
@@ -38,6 +39,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenRealtime,
   onOpenStorage,
   onOpenWorkflow,
+  onOpenExtraction,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -70,6 +72,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         badge: 'Action',
         run: () => {
           onToggleSplit();
+          onClose();
+        },
+      },
+      {
+        id: 'act-extraction',
+        label: 'Open Visual Data Extraction Studio',
+        sublabel: 'Point-and-click visual selector, tables, pagination, batch jobs & dataset exports',
+        badge: 'Extract',
+        run: () => {
+          onOpenExtraction();
           onClose();
         },
       },

@@ -11,6 +11,7 @@ interface InspectorPanelProps {
   onOpenRealtime: () => void;
   onOpenStorage: () => void;
   onOpenWorkflow: () => void;
+  onOpenExtraction: () => void;
 }
 
 type PanelTab = 'scraper' | 'network' | 'console' | 'inject' | 'shield';
@@ -46,6 +47,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenRealtime,
   onOpenStorage,
   onOpenWorkflow,
+  onOpenExtraction,
 }) => {
   const [tab, setTab] = useState<PanelTab>('network');
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
@@ -163,6 +165,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn-mini"
+          onClick={onOpenExtraction}
+          title="Open Visual Data Extraction Studio"
+        >
+          Extract
+        </button>
         <button
           type="button"
           className="btn-mini"

@@ -29,8 +29,11 @@ export interface AgentAction {
     | 'open_ws_inspector'
     | 'open_storage_explorer'
     | 'open_workflow_studio'
-    | 'run_workflow';
+    | 'open_extraction_studio'
+    | 'run_workflow'
+    | 'run_extraction_template';
   workflowId?: string;
+  templateId?: string;
   url?: string;
   selector?: string;
   target?: string;
@@ -79,6 +82,8 @@ When you need to interact with the browser, output one or more <rosera-action> J
 <rosera-action>{"type":"snapshot"}</rosera-action>
 <rosera-action>{"type":"replay_request","method":"GET","url":"https://api.example.com/data"}</rosera-action>
 <rosera-action>{"type":"open_replay_studio","method":"GET","url":"https://api.example.com/data"}</rosera-action>
+<rosera-action>{"type":"open_extraction_studio"}</rosera-action>
+<rosera-action>{"type":"run_extraction_template","templateId":"template-id-or-name"}</rosera-action>
 
 Note: "target" accepts either an @ref from the Interactive Elements list (e.g. "@3") or a CSS selector.
 After you emit actions, Rosera will execute them, refresh the page snapshot, and call you again so you can verify the result or perform the next step. When the task is complete (or no actions are needed), respond directly without any <rosera-action> tags.

@@ -86,6 +86,21 @@ import {
   stopRecording,
   type WorkflowHostBridge,
 } from './workflow-engine';
+import {
+  analyzePageStructure,
+  cancelExtractionJob,
+  cleanAndDeduplicateRecords,
+  deleteExtractionTemplate,
+  exportDatasetToFile,
+  extractFromWebContents,
+  loadExtractionRuns,
+  loadExtractionTemplates,
+  pauseExtractionJob,
+  runExtractionJob,
+  runVisualSelector,
+  saveExtractionTemplate,
+} from './extraction-engine';
+import type { DatasetExportFormat, ExtractionTemplate } from './extraction-types';
 import type { CookieItem, StorageSnapshotRecord } from './storage-types';
 import type { WorkflowDefinition } from './workflow-types';
 
@@ -594,6 +609,10 @@ function createViewForTab(tab: TabInfo): WebContentsView {
       { role: 'selectAll' },
       { type: 'separator' },
       {
+        label: 'Extract Data from Page...',
+        click: () => mainWindow?.webContents.send('browser:shortcut', 'open-extraction-studio'),
+      },
+      {
         label: 'Inspect Element',
         click: () => wc.inspectElement(params.x, params.y),
       },
@@ -1010,6 +1029,25 @@ app.whenReady().then(() => {
         else cancelWorkflowExecution(executionId);
       },
       getWorkflowReports: () => loadExecutionReports(),
+      analyzePageStructure: async (tabId: string) => {
+        const view = views.get(tabId);
+        if (!view) return null;
+        return analyzePageStructure(view.webContents);
+      },
+      listExtractionTemplates: () => loadExtractionTemplates(),
+      runExtractionTemplate: async (idOrName: string, maxPages?: number) => {
+        const tpl = loadExtractionTemplates().find(
+          (t) => t.id === idOrName || t.name.toLowerCase() === idOrName.toLowerCase()
+        );
+        if (!tpl) return null;
+        const view = activeTabId ? views.get(activeTabId) : undefined;
+        return runExtractionJob(
+          tpl,
+          { targetWc: view?.webContents ?? null, maxPagesOverride: maxPages },
+          (prog) => mainWindow?.webContents.send('extraction:job-progress', prog)
+        );
+      },
+      listExtractionRuns: () => loadExtractionRuns(),
     },
     8765
   );
@@ -1998,6 +2036,95 @@ app.whenReady().then(() => {
   );
   ipcMain.handle('workflow:reports', () => loadExecutionReports());
 
+  // Visual Data Extraction Engine
+  ipcMain.handle('extraction:analyze', async (_e, tabId: string) => {
+    const view = views.get(tabId);
+    if (!view) return null;
+    return analyzePageStructure(view.webContents);
+  });
+  ipcMain.handle('extraction:visual-select', async (_e, tabId: string) => {
+    const view = views.get(tabId);
+    if (!view) return { ok: false, error: 'Tab not found' };
+    return runVisualSelector(view.webContents);
+  });
+  ipcMain.handle('extraction:preview', async (_e, tabId: string, template: ExtractionTemplate) => {
+    const view = views.get(tabId);
+    if (!view) return { records: [], stats: { totalRecords: 0, completeRecords: 0, incompleteRecords: 0, duplicateRecords: 0, failedPages: 1 }, error: 'Tab not found' };
+    try {
+      const raw = await extractFromWebContents(view.webContents, template);
+      return cleanAndDeduplicateRecords(
+        raw,
+        template.fields,
+        view.webContents.getURL(),
+        template.pagination.deduplicateBy
+      );
+    } catch (err) {
+      return {
+        records: [],
+        stats: { totalRecords: 0, completeRecords: 0, incompleteRecords: 0, duplicateRecords: 0, failedPages: 1 },
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+  ipcMain.handle(
+    'extraction:run-job',
+    async (
+      _e,
+      template: ExtractionTemplate,
+      options: { targetTabId: string | null; batchUrls?: string[]; concurrency?: number; maxPagesOverride?: number }
+    ) => {
+      const view = options.targetTabId ? views.get(options.targetTabId) : activeTabId ? views.get(activeTabId) : undefined;
+      return runExtractionJob(
+        template,
+        {
+          targetWc: view?.webContents ?? null,
+          batchUrls: options.batchUrls,
+          concurrency: options.concurrency,
+          maxPagesOverride: options.maxPagesOverride,
+        },
+        (prog) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('extraction:job-progress', prog);
+          }
+        }
+      );
+    }
+  );
+  ipcMain.handle('extraction:pause-job', (_e, jobId: string, paused: boolean) => {
+    pauseExtractionJob(jobId, paused);
+  });
+  ipcMain.handle('extraction:cancel-job', (_e, jobId: string) => {
+    cancelExtractionJob(jobId);
+  });
+  ipcMain.handle(
+    'extraction:export',
+    async (_e, records: Array<Record<string, unknown>>, format: DatasetExportFormat, defaultName: string) => {
+      if (!mainWindow) return { ok: false, error: 'No window' };
+      const extMap: Record<DatasetExportFormat, string> = {
+        json: 'json',
+        jsonl: 'jsonl',
+        csv: 'csv',
+        tsv: 'tsv',
+        xlsx: 'xlsx',
+        markdown: 'md',
+        html: 'html',
+        sqlite: 'sqlite',
+        xml: 'xml',
+      };
+      const res = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: `${defaultName || 'rosera-dataset'}.${extMap[format] || 'json'}`,
+        filters: [{ name: format.toUpperCase(), extensions: [extMap[format] || 'json'] }],
+      });
+      if (res.canceled || !res.filePath) return { ok: false, error: 'Cancelled' };
+      const out = await exportDatasetToFile(records, format, res.filePath);
+      return { ...out, filePath: res.filePath };
+    }
+  );
+  ipcMain.handle('extraction:templates-list', () => loadExtractionTemplates());
+  ipcMain.handle('extraction:templates-save', (_e, tpl: ExtractionTemplate) => saveExtractionTemplate(tpl));
+  ipcMain.handle('extraction:templates-delete', (_e, id: string) => deleteExtractionTemplate(id));
+  ipcMain.handle('extraction:runs-list', () => loadExtractionRuns());
+
   // Rosera Agent (NVIDIA Nemotron Multi-Step Autonomous Loop)
   ipcMain.handle(
     'agent:chat',
@@ -2221,6 +2348,26 @@ app.whenReady().then(() => {
               stepResults.push(`Workflow "${wf.name}" finished: ${rep.status} (${rep.completedSteps} completed, ${rep.failedSteps} failed).`);
             } else {
               stepResults.push(`Workflow ${act.workflowId} not found.`);
+            }
+          } else if (act.type === 'open_extraction_studio') {
+            mainWindow?.webContents.send('browser:shortcut', 'open-extraction-studio');
+            executedActions.push('Opened Visual Extraction Studio');
+            stepResults.push('Opened Visual Extraction Studio.');
+          } else if (act.type === 'run_extraction_template' && act.templateId) {
+            const tpl = loadExtractionTemplates().find(
+              (t) => t.id === act.templateId || t.name.toLowerCase() === act.templateId?.toLowerCase()
+            );
+            if (tpl) {
+              const targetWc = (currentTab ? views.get(currentTab.id) : activeTabId ? views.get(activeTabId) : undefined)?.webContents ?? null;
+              const job = await runExtractionJob(tpl, { targetWc }, (prog) => {
+                mainWindow?.webContents.send('extraction:job-progress', prog);
+              });
+              executedActions.push(`Ran extraction template "${tpl.name}" (${job.recordsExtracted} records)`);
+              stepResults.push(
+                `Extraction "${tpl.name}" finished (${job.status}): ${job.recordsExtracted} records from ${job.pagesProcessed} page(s). Sample: ${JSON.stringify(job.records.slice(0, 3))}`
+              );
+            } else {
+              stepResults.push(`Extraction template "${act.templateId}" not found.`);
             }
           }
         }

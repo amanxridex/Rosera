@@ -4,6 +4,7 @@ import path from 'node:path';
 import { executeReplayRequest } from './replay-engine';
 import type { ReplayRequest } from './replay-types';
 import { buildSelectorExtractJS, EXTRACT_LINKS_JS, HTML_TO_MARKDOWN_JS } from './scraper';
+import { loadExtractionTemplates, runExtractionJob } from './extraction-engine';
 import type {
   RecorderState,
   StepExecutionLog,
@@ -681,6 +682,25 @@ export async function runWorkflow(
           }
           report.extractedData.push({ step: step.name, data: extracted });
           return typeof extracted === 'string' ? extracted.slice(0, 120) : 'Extracted JSON';
+        }
+
+        if (step.type === 'extract_template') {
+          const templates = loadExtractionTemplates();
+          const needle = interpolateVars(step.extractionTemplateId || step.value || '', vars);
+          const tpl = templates.find((t) => t.id === needle || t.name.toLowerCase() === needle.toLowerCase());
+          if (!tpl) {
+            throw new Error(`Extraction template not found: ${needle}`);
+          }
+          const jobResult = await runExtractionJob(
+            tpl,
+            { targetWc: wc, maxPagesOverride: step.maxPages },
+            () => {}
+          );
+          if (step.variableName) {
+            vars[step.variableName] = JSON.stringify(jobResult.records);
+          }
+          report.extractedData.push({ step: step.name, template: tpl.name, records: jobResult.records });
+          return `Extracted ${jobResult.records.length} record(s) via "${tpl.name}"`;
         }
 
         if (step.type === 'assert') {

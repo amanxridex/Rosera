@@ -9,6 +9,7 @@ interface JsonPickerPanelProps {
   onClose: () => void;
   onAskAgent: (prompt: string) => void;
   onRepick: () => void;
+  onOpenExtraction?: () => void;
 }
 
 export const JsonPickerPanel: React.FC<JsonPickerPanelProps> = ({
@@ -18,6 +19,7 @@ export const JsonPickerPanel: React.FC<JsonPickerPanelProps> = ({
   onClose,
   onAskAgent,
   onRepick,
+  onOpenExtraction,
 }) => {
   const [explanation, setExplanation] = useState('');
   const [explaining, setExplaining] = useState(true);
@@ -82,6 +84,11 @@ export const JsonPickerPanel: React.FC<JsonPickerPanelProps> = ({
           <button type="button" className="btn-light-sm" onClick={onRepick}>
             Pick Another
           </button>
+          {onOpenExtraction && (
+            <button type="button" className="btn-light-sm" onClick={onOpenExtraction}>
+              Extraction Studio
+            </button>
+          )}
         </div>
 
         <div className="picker-explain-card">

@@ -36,6 +36,7 @@ export type WorkflowActionType =
   | 'drag'
   | 'wait'
   | 'extract'
+  | 'extract_template'
   | 'api_request'
   | 'assert'
   | 'if'
@@ -102,6 +103,8 @@ export interface WorkflowStep {
   variableName?: string;
   wait?: WaitCondition;
   extractMode?: ExtractMode;
+  extractionTemplateId?: string;
+  maxPages?: number;
   attrName?: string;
   assertKind?: WorkflowAssertKind;
   expected?: string;
