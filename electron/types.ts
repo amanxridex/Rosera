@@ -1,12 +1,16 @@
+import type { ContainerConfig, SyncTestingState } from './container-types';
+
 export interface Workspace {
   id: string;
   name: string;
   accent: string;
+  defaultContainerId?: string;
 }
 
 export interface TabInfo {
   id: string;
   workspaceId: string;
+  containerId: string;
   title: string;
   url: string;
   favicon: string;
@@ -106,6 +110,8 @@ export interface BrowserState {
   activeTabId: string | null;
   splitView: SplitViewState;
   privacy: PrivacyState;
+  containers: ContainerConfig[];
+  syncTesting: SyncTestingState;
 }
 
 export interface ViewportBounds {
@@ -236,3 +242,90 @@ export type {
   ExtractionRunRecord,
   DatasetExportFormat,
 } from './extraction-types';
+
+export type {
+  ProxyMode,
+  ContainerProxyConfig,
+  SavedProxyPreset,
+  NetworkEmulationPreset,
+  ContainerNetworkEmulation,
+  ContainerProfile,
+  TemporaryLifecycle,
+  ContainerConfig,
+  ContainerTemplate,
+  ContainerResourceMetrics,
+  WorkerPoolEntry,
+  ParallelJobRecord,
+  EnvironmentSnapshotSide,
+  EnvironmentComparisonResult,
+  SyncTestingState,
+} from './container-types';
+
+export type {
+  DataEngineKind,
+  DataImportMode,
+  DataExportFormat,
+  DataDatabaseRef,
+  DataColumnDef,
+  DataTableSchema,
+  SqlExecutionResult,
+  SavedSqlQuery,
+  LogicalRelationship,
+  ColumnProfile,
+  DataQualityIssue,
+  DataQualityReport,
+  DataSyncSummary,
+  DatasetSnapshotMeta,
+  DatasetSnapshotDiff,
+  ChartKind,
+  DashboardWidget,
+  DataDashboard,
+  PipelineStage,
+  DataPipeline,
+  DataReportTemplate,
+  ScheduledDataTask,
+  DataWorkspace,
+  DataEngineCapabilities,
+} from './data-types';
+
+export type {
+  PortType,
+  NodeCategory,
+  NodePortDef,
+  NodeConfigField,
+  NodeManifest,
+  NodeErrorPolicy,
+  GraphNode,
+  GraphEdge,
+  GraphGroup,
+  StickyNote,
+  TriggerKind,
+  WorkflowTrigger,
+  VisualWorkflowDefinition,
+  NodeExecutionState,
+  VisualExecutionReport,
+  WebhookLogEntry,
+} from './visual-workflow-types';
+
+export type {
+  EditingMode,
+  DomPropKind,
+  DomFieldBinding,
+  BoundElementExtraction,
+  DomChangeRecord,
+  TransactionOp,
+  EditTransaction,
+  DomTreeNode,
+  CssContextReport,
+  PageCheckpoint,
+  LiveScenario,
+  AppStateReport,
+  OverridePersistenceMode,
+  OverrideScope,
+  OverrideEntityBinding,
+  LiveEditSyncEvent,
+  LocalPageOverride,
+  SavedApiMock,
+  BulkEditRequest,
+  BulkEditPreview,
+} from './live-editor-types';

@@ -5,6 +5,7 @@ import { executeReplayRequest } from './replay-engine';
 import type { ReplayRequest } from './replay-types';
 import { buildSelectorExtractJS, EXTRACT_LINKS_JS, HTML_TO_MARKDOWN_JS } from './scraper';
 import { loadExtractionTemplates, runExtractionJob } from './extraction-engine';
+import { addToDataWorkspace, executeSql, resolveDb, runDataPipeline } from './data-engine';
 import type {
   RecorderState,
   StepExecutionLog,
@@ -18,7 +19,9 @@ import type {
 export interface WorkflowHostBridge {
   getWebContents: (tabId: string) => WebContents | null;
   getActiveTabId: () => string | null;
-  createTab: (url: string) => Promise<string>;
+  createTab: (url: string, containerId?: string) => Promise<string>;
+  createContainer?: (name: string, persistent: boolean) => string;
+  destroyContainer?: (containerId: string) => Promise<void>;
   activateTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
   navigateTab: (tabId: string, url: string) => Promise<void>;
@@ -550,8 +553,27 @@ export async function runWorkflow(
         const wc = currentTabId ? bridge.getWebContents(currentTabId) : null;
         const val = interpolateVars(step.value ?? '', vars);
 
+        if (step.type === 'create_container') {
+          if (!bridge.createContainer) throw new Error('Container creation unavailable.');
+          const cid = bridge.createContainer(val || 'Workflow Container', false);
+          vars[step.variableName || 'container_id'] = cid;
+          return `Created container ${cid}`;
+        }
+        if (step.type === 'select_container') {
+          const cid = interpolateVars(step.containerId || val, vars);
+          vars['container_id'] = cid;
+          return `Selected container ${cid}`;
+        }
+        if (step.type === 'destroy_container') {
+          const cid = interpolateVars(step.containerId || val || vars['container_id'] || '', vars);
+          if (cid && bridge.destroyContainer) {
+            await bridge.destroyContainer(cid);
+          }
+          return `Destroyed container ${cid}`;
+        }
         if (step.type === 'new_tab') {
-          const newId = await bridge.createTab(val || 'rosera://newtab');
+          const cid = step.containerId ? interpolateVars(step.containerId, vars) : vars['container_id'];
+          const newId = await bridge.createTab(val || 'rosera://newtab', cid);
           if (step.tabAlias) tabMap.set(step.tabAlias, newId);
           currentTabId = newId;
           return `Opened tab ${newId}`;
@@ -596,6 +618,30 @@ export async function runWorkflow(
           if (!sub) throw new Error(`Sub-workflow "${step.subWorkflowId}" not found.`);
           await executeStepList(sub.steps, depth + 1);
           return `Called ${sub.name}`;
+        }
+
+        if (step.type === 'data_query') {
+          const { db } = resolveDb(step.tabAlias || 'Research');
+          const res = await executeSql(db.filePath, val, db.engine);
+          if (!res.ok) throw new Error(res.error || 'SQL execution failed');
+          if (step.variableName) {
+            vars[step.variableName] = JSON.stringify(res.rows);
+          }
+          report.extractedData.push({ step: step.name, rows: res.rows });
+          return `SQL returned ${res.rowCount} rows`;
+        }
+        if (step.type === 'data_insert') {
+          const table = step.attrName || 'workflow_records';
+          const payload = val ? JSON.parse(val) : report.extractedData;
+          const rows = Array.isArray(payload) ? payload : [payload];
+          const res = await addToDataWorkspace(step.tabAlias || 'Research', '', table, rows, 'append');
+          return `Inserted ${res.inserted} row(s) into ${res.table}`;
+        }
+        if (step.type === 'data_pipeline') {
+          const { ws } = resolveDb(step.tabAlias || 'Research');
+          const res = await runDataPipeline(ws.id, val);
+          if (!res.ok) throw new Error(res.logs.join('; '));
+          return `Pipeline finished (${res.logs.length} stages)`;
         }
 
         if (step.type === 'api_request') {

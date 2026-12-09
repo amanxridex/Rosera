@@ -66,6 +66,121 @@ import {
   setDomStorageItem,
   setMonitorPaused,
 } from './storage-engine';
+import {
+  addDatabaseToWorkspace,
+  addToDataWorkspace,
+  cancelDataJob,
+  createDataWorkspace,
+  createDatasetSnapshot,
+  deleteDataSchedule,
+  diffDatasetSnapshots,
+  executeSql,
+  exportFromDatabase,
+  fuseTables,
+  generateReportFile,
+  getDataCapabilities,
+  importToDatabase,
+  inspectDatabase,
+  loadDataSchedules,
+  loadDataWorkspaces,
+  mutateGrid,
+  profileTable,
+  queryTablePage,
+  resolveDb,
+  restoreDatasetSnapshot,
+  runDataPipeline,
+  runPythonTransform,
+  saveDataSchedule,
+  saveDataWorkspaces,
+  scanTableQuality,
+  syncDataScheduler,
+} from './data-engine';
+import type {
+  DataEngineKind,
+  DataExportFormat,
+  DataImportMode,
+  DataWorkspace,
+  ScheduledDataTask,
+} from './data-types';
+import { listNodeManifests, validateVisualWorkflow } from './node-registry';
+import {
+  cancelVisualWorkflow,
+  deleteVisualWorkflow,
+  generateWorkflowFromNaturalLanguage,
+  loadVisualReports,
+  loadVisualWorkflows,
+  loadWebhookLogs,
+  pauseVisualWorkflow,
+  resumeVisualWorkflow,
+  runVisualWorkflow,
+  stepVisualWorkflow,
+  upsertVisualWorkflow,
+} from './visual-workflow-runner';
+import type { VisualWorkflowDefinition } from './visual-workflow-types';
+import {
+  applyBulkDomEdit,
+  applyDomEdit,
+  applyMatchingOverridesToPage,
+  activateScenario,
+  cleanupOverridesOnBrowserClose,
+  cleanupOverridesOnRefresh,
+  cleanupOverridesOnTabClose,
+  computeExpiresAt,
+  createPageCheckpoint,
+  deactivateScenario,
+  deleteLocalOverride,
+  deleteScenario,
+  evalWithSelected,
+  exportTransactionsAsCode,
+  extendOverridePersistence,
+  extractBoundElement,
+  extractEntityBinding,
+  getActiveOverrideCountForTab,
+  getChangeHistory,
+  getDomTree,
+  getEditTransactions,
+  handleNativeDomEditEvent,
+  highlightDomSelector,
+  inspectAppStateAndNetwork,
+  inspectCssContext,
+  isPageEditModeActive,
+  LIVE_EDIT_MSG_PREFIX,
+  listPageCheckpoints,
+  loadLocalOverrides,
+  loadSavedMocks,
+  loadScenarios,
+  performDomStructureOp,
+  previewBulkDomEdit,
+  redoTransaction,
+  resetAllOverrides,
+  resetElementOverrides,
+  resetFieldOverride,
+  resetPageOverrides,
+  resetTabOverrides,
+  restoreOriginalPage,
+  restorePageCheckpoint,
+  saveScenario,
+  setCssVariable,
+  setLivePageEditMode,
+  setResponsiveViewport,
+  sweepExpiredOverrides,
+  toggleOverrideImmediate,
+  undoDomChange,
+  undoTransaction,
+  upsertLocalOverride,
+  upsertSavedMock,
+} from './live-editor-engine';
+import type {
+  BulkEditRequest,
+  DomPropKind,
+  EditingMode,
+  LiveEditSyncEvent,
+  LiveScenario,
+  LocalPageOverride,
+  OverridePersistenceMode,
+  OverrideScope,
+  SavedApiMock,
+} from './live-editor-types';
 import { buildRecorderInjectScript, RECORDER_MSG_PREFIX } from './recorder-script';
 import {
   cancelRecording,
@@ -101,6 +216,39 @@ import {
   saveExtractionTemplate,
 } from './extraction-engine';
 import type { DatasetExportFormat, ExtractionTemplate } from './extraction-types';
+import {
+  acquireContainerWorker,
+  applyContainerProxy,
+  applyViewEmulation,
+  buildComparisonResult,
+  captureSideSnapshot,
+  controlParallelJob,
+  createDefaultContainer,
+  deleteCustomContainerTemplate,
+  destroyContainerData,
+  enqueueParallelJob,
+  getContainerResources,
+  getContainerSession,
+  listContainerWorkers,
+  listParallelJobs,
+  loadContainers,
+  loadContainerTemplates,
+  loadSavedProxies,
+  releaseContainerWorker,
+  saveContainers,
+  saveCustomContainerTemplate,
+  saveProxyPreset,
+  setMaxConcurrentJobs,
+  terminateContainerWorker,
+  testContainerProxy,
+  type SessionWireHooks,
+} from './container-engine';
+import type {
+  ContainerConfig,
+  ContainerTemplate,
+  SavedProxyPreset,
+  SyncTestingState,
+} from './container-types';
 import type { CookieItem, StorageSnapshotRecord } from './storage-types';
 import type { WorkflowDefinition } from './workflow-types';
 
@@ -127,11 +275,18 @@ function getWorkflowBridge(): WorkflowHostBridge {
   return {
     getWebContents: (tabId: string) => views.get(tabId)?.webContents ?? null,
     getActiveTabId: () => activeTabId,
-    createTab: async (url: string) => {
-      const id = createTabInternal(url, activeWorkspaceId);
+    createTab: async (url: string, containerId?: string) => {
+      const id = createTabInternal(url, activeWorkspaceId, containerId);
       activateTabInternal(id);
       await new Promise((r) => setTimeout(r, 600));
       return id;
+    },
+    createContainer: (name: string, persistent: boolean) => {
+      const c = createContainerInternal({ name, persistent });
+      return c.id;
+    },
+    destroyContainer: async (containerId: string) => {
+      await destroyContainerInternal(containerId);
     },
     activateTab: (tabId: string) => activateTabInternal(tabId),
     closeTab: (tabId: string) => closeTabInternal(tabId),
@@ -263,6 +418,106 @@ const privacyState: PrivacyState = {
   proxyUrl: '',
 };
 
+let containers: ContainerConfig[] = [];
+const syncTesting: SyncTestingState = {
+  active: false,
+  paused: false,
+  primaryTabId: null,
+  targetTabIds: [],
+  syncNavigation: true,
+  syncScroll: true,
+};
+
+function getContainerById(id?: string | null): ContainerConfig {
+  if (containers.length === 0) {
+    containers = [createDefaultContainer()];
+  }
+  const found = id ? containers.find((c) => c.id === id && c.status !== 'destroyed') : undefined;
+  return found ?? containers.find((c) => c.isDefault) ?? containers[0];
+}
+
+function createContainerInternal(opts: {
+  name: string;
+  persistent?: boolean;
+  color?: string;
+  icon?: string;
+  group?: string;
+  workspaceId?: string;
+  template?: ContainerTemplate;
+}): ContainerConfig {
+  const id = nextId('ctn');
+  const persistent = opts.template ? opts.template.persistent : opts.persistent ?? true;
+  const now = new Date().toISOString();
+  const c: ContainerConfig = {
+    id,
+    name: opts.name || opts.template?.name || 'Container',
+    color: opts.color || opts.template?.color || '#ff2e93',
+    icon: opts.icon || opts.template?.icon || 'box',
+    group: opts.group || opts.template?.group || 'General',
+    favorite: false,
+    persistent,
+    partition: persistent ? `persist:rosera-container-${id}` : `rosera-temp-${id}`,
+    status: 'active',
+    isDefault: false,
+    workspaceId: opts.workspaceId,
+    lifecycle: opts.template?.lifecycle ?? (persistent ? 'manual' : 'on_last_tab_close'),
+    startupUrls: opts.template?.startupUrls ? [...opts.template.startupUrls] : [],
+    profile: opts.template?.profile ? { ...opts.template.profile } : { javascriptEnabled: true, imagesEnabled: true },
+    proxy: opts.template?.proxy ? { ...opts.template.proxy } : { mode: 'direct', active: false },
+    network: opts.template?.network
+      ? { ...opts.template.network }
+      : { preset: 'normal', offline: false, latencyMs: 0, downloadKbps: -1, uploadKbps: -1 },
+    createdAt: now,
+    lastActiveAt: now,
+  };
+  containers.push(c);
+  saveContainers(containers);
+  broadcastState();
+  return c;
+}
+
+function suspendContainerInternal(containerId: string): boolean {
+  const c = containers.find((x) => x.id === containerId && x.status !== 'destroyed');
+  if (!c) return false;
+  c.status = 'suspended';
+  for (const t of tabs) {
+    if (t.containerId === containerId && t.id !== activeTabId && !t.isHibernated) {
+      t.isHibernated = true;
+      const v = views.get(t.id);
+      if (v) {
+        webContentsIdToTabId.delete(v.webContents.id);
+        try {
+          mainWindow?.contentView.removeChildView(v);
+        } catch {
+          // ignore
+        }
+        v.webContents.close();
+        views.delete(t.id);
+      }
+    }
+  }
+  saveContainers(containers);
+  broadcastState();
+  return true;
+}
+
+async function destroyContainerInternal(containerId: string): Promise<boolean> {
+  const idx = containers.findIndex((x) => x.id === containerId);
+  if (idx === -1) return false;
+  const target = containers[idx];
+  if (target.isDefault) return false;
+  const tabIds = tabs.filter((t) => t.containerId === containerId).map((t) => t.id);
+  for (const tid of tabIds) {
+    closeTabInternal(tid);
+  }
+  target.status = 'destroyed';
+  containers.splice(idx, 1);
+  await destroyContainerData(target);
+  saveContainers(containers);
+  broadcastState();
+  return true;
+}
+
 let idCounter = 1;
 function nextId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${idCounter++}`;
@@ -287,6 +542,8 @@ function getState(): BrowserState {
     activeTabId,
     splitView: { ...splitView },
     privacy: { ...privacyState },
+    containers: containers.filter((c) => c.status !== 'destroyed').map((c) => ({ ...c })),
+    syncTesting: { ...syncTesting },
   };
 }
 
@@ -357,18 +614,8 @@ function wireShortcuts(webContents: Electron.WebContents): void {
   });
 }
 
-function setupPrivacyAndNetwork(): void {
-  privacyState.blocklistCount = getBlocklistSize();
-  const ses = session.defaultSession;
-
-  // Strip Electron/app tokens from User-Agent so every website treats Rosera as standard Chrome
-  const cleanUA = ses
-    .getUserAgent()
-    .replace(/\sElectron\/[^\s]+/g, '')
-    .replace(/\srosera-browser\/[^\s]+/g, '');
-  ses.setUserAgent(cleanUA);
-
-  ses.webRequest.onBeforeRequest((details, callback) => {
+const sessionHooks: SessionWireHooks = {
+  onBeforeRequest: (details, callback) => {
     const tabId = details.webContentsId ? webContentsIdToTabId.get(details.webContentsId) : undefined;
     const host = extractHost(details.url);
     const shouldBlock =
@@ -399,9 +646,8 @@ function setupPrivacyAndNetwork(): void {
     }
 
     callback({ cancel: false });
-  });
-
-  ses.webRequest.onHeadersReceived((details, callback) => {
+  },
+  onHeadersReceived: (details, callback) => {
     if (!privacyState.unrestrictedMode || !details.responseHeaders) {
       callback({ cancel: false });
       return;
@@ -421,7 +667,22 @@ function setupPrivacyAndNetwork(): void {
     headers['access-control-allow-headers'] = ['*'];
     headers['access-control-allow-methods'] = ['*'];
     callback({ responseHeaders: headers });
-  });
+  },
+};
+
+function setupPrivacyAndNetwork(): void {
+  privacyState.blocklistCount = getBlocklistSize();
+  const ses = session.defaultSession;
+
+  // Strip Electron/app tokens from User-Agent so every website treats Rosera as standard Chrome
+  const cleanUA = ses
+    .getUserAgent()
+    .replace(/\sElectron\/[^\s]+/g, '')
+    .replace(/\srosera-browser\/[^\s]+/g, '');
+  ses.setUserAgent(cleanUA);
+
+  ses.webRequest.onBeforeRequest(sessionHooks.onBeforeRequest);
+  ses.webRequest.onHeadersReceived(sessionHooks.onHeadersReceived);
 
   ses.setPermissionRequestHandler((_webContents, _permission, callback) => {
     callback(true);
@@ -437,12 +698,17 @@ function setupPrivacyAndNetwork(): void {
 }
 
 function createViewForTab(tab: TabInfo): WebContentsView {
+  const container = getContainerById(tab.containerId);
+  const ses = getContainerSession(container, sessionHooks);
   const view = new WebContentsView({
     webPreferences: {
+      session: ses,
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
       allowRunningInsecureContent: true,
+      javascript: container.profile.javascriptEnabled ?? true,
+      images: container.profile.imagesEnabled ?? true,
       preload: privacyState.stealthEnabled
         ? path.join(__dirname, 'stealth-preload.js')
         : undefined,
@@ -455,6 +721,7 @@ function createViewForTab(tab: TabInfo): WebContentsView {
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   }
   wireShortcuts(wc);
+  void applyViewEmulation(wc, container);
 
   // Attach CDP for full Fetch/XHR/JS/Doc payload + response body + console capture & anti-debugger bypass
   try {
@@ -592,9 +859,21 @@ function createViewForTab(tab: TabInfo): WebContentsView {
             {
               label: 'Open Link in New Tab',
               click: () => {
-                const newId = createTabInternal(params.linkURL, tab.workspaceId);
+                const newId = createTabInternal(params.linkURL, tab.workspaceId, tab.containerId);
                 activateTabInternal(newId);
               },
+            },
+            {
+              label: 'Open Link in Container',
+              submenu: containers
+                .filter((c) => c.status !== 'destroyed')
+                .map((c) => ({
+                  label: `${c.name}${c.persistent ? '' : ' (Temp)'}`,
+                  click: () => {
+                    const newId = createTabInternal(params.linkURL, tab.workspaceId, c.id);
+                    activateTabInternal(newId);
+                  },
+                })),
             },
             {
               label: 'Copy Link Address',
@@ -643,7 +922,7 @@ function createViewForTab(tab: TabInfo): WebContentsView {
       };
     }
     if (url.startsWith('http://') || url.startsWith('https://')) {
-      const newTabId = createTabInternal(url, tab.workspaceId);
+      const newTabId = createTabInternal(url, tab.workspaceId, tab.containerId);
       activateTabInternal(newTabId);
     } else {
       shell.openExternal(url);
@@ -651,7 +930,8 @@ function createViewForTab(tab: TabInfo): WebContentsView {
     return { action: 'deny' };
   });
 
-  wc.on('console-message', (_e, _level, message) => {
+  wc.on('console-message', (event) => {
+    const message = event.message;
     if (typeof message === 'string' && message.startsWith(RECORDER_MSG_PREFIX)) {
       try {
         const parsed = JSON.parse(message.slice(RECORDER_MSG_PREFIX.length));
@@ -661,6 +941,15 @@ function createViewForTab(tab: TabInfo): WebContentsView {
       } catch {
         // ignore malformed recorder event
       }
+    } else if (typeof message === 'string' && message.startsWith(LIVE_EDIT_MSG_PREFIX)) {
+      try {
+        const parsed = JSON.parse(message.slice(LIVE_EDIT_MSG_PREFIX.length)) as Record<string, unknown>;
+        void handleNativeDomEditEvent(wc, tab.id, tab.containerId, parsed).then((ev) => {
+          if (ev) mainWindow?.webContents.send('live-edit:updated', ev);
+        });
+      } catch {
+        // ignore malformed live-edit event
+      }
     }
   });
 
@@ -668,10 +957,12 @@ function createViewForTab(tab: TabInfo): WebContentsView {
     if (getRecorderState().status === 'recording') {
       wc.executeJavaScript(buildRecorderInjectScript(tab.id)).catch(() => {});
     }
+    void applyMatchingOverridesToPage(wc, tab.id, wc.getURL(), tab.containerId);
   });
 
   wc.on('did-start-loading', () => {
     tab.isLoading = true;
+    cleanupOverridesOnRefresh(tab.id);
     broadcastState();
   });
 
@@ -698,6 +989,22 @@ function createViewForTab(tab: TabInfo): WebContentsView {
     tab.url = url;
     tab.canGoBack = wc.navigationHistory.canGoBack();
     tab.canGoForward = wc.navigationHistory.canGoForward();
+    if (
+      syncTesting.active &&
+      !syncTesting.paused &&
+      syncTesting.syncNavigation &&
+      tab.id === syncTesting.primaryTabId
+    ) {
+      for (const targetId of syncTesting.targetTabIds) {
+        if (targetId === tab.id) continue;
+        const targetTab = tabs.find((t) => t.id === targetId);
+        if (targetTab && targetTab.url !== url) {
+          targetTab.url = url;
+          const tv = ensureViewLoaded(targetTab);
+          if (tv) tv.webContents.loadURL(url).catch(() => {});
+        }
+      }
+    }
     broadcastState();
   });
 
@@ -705,6 +1012,7 @@ function createViewForTab(tab: TabInfo): WebContentsView {
     tab.url = url;
     tab.canGoBack = wc.navigationHistory.canGoBack();
     tab.canGoForward = wc.navigationHistory.canGoForward();
+    void applyMatchingOverridesToPage(wc, tab.id, url, tab.containerId);
     broadcastState();
   });
 
@@ -786,13 +1094,16 @@ function layoutViews(): void {
   }
 }
 
-function createTabInternal(rawUrl?: string, workspaceId?: string): string {
+function createTabInternal(rawUrl?: string, workspaceId?: string, containerId?: string): string {
   const targetWs = workspaceId ?? activeWorkspaceId;
+  const ws = workspaces.find((w) => w.id === targetWs);
+  const resolvedContainerId = getContainerById(containerId ?? ws?.defaultContainerId).id;
   const url = normalizeUrl(rawUrl ?? NEWTAB_URL);
   const id = nextId('tab');
   const tab: TabInfo = {
     id,
     workspaceId: targetWs,
+    containerId: resolvedContainerId,
     title: isInternalPage(url) ? getInternalTitle(url) : url,
     url,
     favicon: '',
@@ -860,6 +1171,16 @@ function closeTabInternal(tabId: string): void {
   }
   clearRealtimeForTab(tabId);
   clearStorageForTab(tabId);
+  cleanupOverridesOnTabClose(tabId);
+
+  const ctn = containers.find((c) => c.id === removed.containerId);
+  if (ctn && !ctn.persistent && ctn.lifecycle === 'on_last_tab_close') {
+    const remainingForContainer = tabs.some((t) => t.containerId === ctn.id);
+    if (!remainingForContainer) {
+      void destroyContainerData(ctn);
+      containers = containers.filter((c) => c.id !== ctn.id);
+    }
+  }
 
   const wsTabs = tabs.filter((t) => t.workspaceId === removed.workspaceId);
   if (wsTabs.length === 0) {
@@ -960,6 +1281,7 @@ app.on('certificate-error', (event, _webContents, _url, _error, _certificate, ca
 
 app.whenReady().then(() => {
   nativeTheme.themeSource = 'light';
+  containers = loadContainers();
   setupPrivacyAndNetwork();
 
   startMcpServer(
@@ -1048,6 +1370,74 @@ app.whenReady().then(() => {
         );
       },
       listExtractionRuns: () => loadExtractionRuns(),
+      listContainers: () => containers.filter((c) => c.status !== 'destroyed'),
+      createContainer: (opts) => createContainerInternal(opts),
+      getContainer: (id: string) => containers.find((c) => c.id === id) ?? null,
+      updateContainer: (id: string, patch: Partial<ContainerConfig>) => {
+        const c = containers.find((x) => x.id === id);
+        if (!c) return null;
+        Object.assign(c, patch);
+        c.lastActiveAt = new Date().toISOString();
+        void applyContainerProxy(c);
+        for (const t of tabs.filter((tb) => tb.containerId === c.id)) {
+          const v = views.get(t.id);
+          if (v) void applyViewEmulation(v.webContents, c);
+        }
+        saveContainers(containers);
+        broadcastState();
+        return c;
+      },
+      activateContainer: (id: string) => {
+        const c = containers.find((x) => x.id === id && x.status !== 'destroyed');
+        if (!c) return false;
+        c.status = 'active';
+        c.lastActiveAt = new Date().toISOString();
+        saveContainers(containers);
+        broadcastState();
+        return true;
+      },
+      suspendContainer: (id: string) => suspendContainerInternal(id),
+      destroyContainer: (id: string) => destroyContainerInternal(id),
+      listContainerTabs: (id: string) => tabs.filter((t) => t.containerId === id),
+      runWorkflowInContainer: async (workflowId: string, containerId: string) => {
+        const wf = loadWorkflows().find((w) => w.id === workflowId);
+        if (!wf) return null;
+        const tabId = createTabInternal(NEWTAB_URL, activeWorkspaceId, containerId);
+        return runWorkflow(wf, { targetTabId: tabId }, getWorkflowBridge());
+      },
+      getContainerResources: () => {
+        const netCounts = new Map<string, number>();
+        for (const n of networkLog) {
+          const t = tabs.find((tb) => tb.id === n.tabId);
+          if (t) netCounts.set(t.containerId, (netCounts.get(t.containerId) ?? 0) + 1);
+        }
+        return getContainerResources(containers, tabs, activeTabId, netCounts);
+      },
+      compareEnvironments: async (leftTabId: string, rightTabId: string) => {
+        const lv = views.get(leftTabId);
+        const rv = views.get(rightTabId);
+        const lt = tabs.find((t) => t.id === leftTabId);
+        const rt = tabs.find((t) => t.id === rightTabId);
+        if (!lv || !rv || !lt || !rt) return null;
+        const [left, right] = await Promise.all([
+          captureSideSnapshot(
+            lv.webContents,
+            lt.id,
+            getContainerById(lt.containerId),
+            networkLog.filter((n) => n.tabId === lt.id).length,
+            consoleLog.filter((c) => c.tabId === lt.id && c.level === 'error').length
+          ),
+          captureSideSnapshot(
+            rv.webContents,
+            rt.id,
+            getContainerById(rt.containerId),
+            networkLog.filter((n) => n.tabId === rt.id).length,
+            consoleLog.filter((c) => c.tabId === rt.id && c.level === 'error').length
+          ),
+        ]);
+        return buildComparisonResult(left, right);
+      },
+      getWorkflowHostBridge: () => getWorkflowBridge(),
     },
     8765
   );
@@ -1327,8 +1717,8 @@ app.whenReady().then(() => {
 
   ipcMain.handle('browser:get-state', () => getState());
 
-  ipcMain.handle('browser:create-tab', (_e, url?: string, workspaceId?: string) => {
-    const id = createTabInternal(url, workspaceId);
+  ipcMain.handle('browser:create-tab', (_e, url?: string, workspaceId?: string, containerId?: string) => {
+    const id = createTabInternal(url, workspaceId, containerId);
     activateTabInternal(id);
     return id;
   });
@@ -1792,17 +2182,27 @@ app.whenReady().then(() => {
   });
   ipcMain.handle(
     'replay:execute',
-    (_e, executionId: string, req: ReplayRequest, env?: ReplayEnvironment | null) =>
-      executeReplayRequest(executionId, req, env)
+    (_e, executionId: string, req: ReplayRequest, env?: ReplayEnvironment | null, containerId?: string) => {
+      const targetSes = containerId ? getContainerSession(getContainerById(containerId), sessionHooks) : undefined;
+      return executeReplayRequest(executionId, req, env, targetSes);
+    }
   );
   ipcMain.handle(
     'replay:execute-stream',
-    (_e, executionId: string, req: ReplayRequest, env?: ReplayEnvironment | null) =>
-      executeStreamingRequest(executionId, req, env, (chunk) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('replay:stream-chunk', chunk);
-        }
-      })
+    (_e, executionId: string, req: ReplayRequest, env?: ReplayEnvironment | null, containerId?: string) => {
+      const targetSes = containerId ? getContainerSession(getContainerById(containerId), sessionHooks) : undefined;
+      return executeStreamingRequest(
+        executionId,
+        req,
+        env,
+        (chunk) => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('replay:stream-chunk', chunk);
+          }
+        },
+        targetSes
+      );
+    }
   );
   ipcMain.handle('replay:cancel', (_e, executionId: string) =>
     cancelReplayExecution(executionId)
@@ -2125,10 +2525,577 @@ app.whenReady().then(() => {
   ipcMain.handle('extraction:templates-delete', (_e, id: string) => deleteExtractionTemplate(id));
   ipcMain.handle('extraction:runs-list', () => loadExtractionRuns());
 
+  // Multi-Session Container & Environment Engine IPCs
+  ipcMain.handle('containers:list', () => containers.filter((c) => c.status !== 'destroyed'));
+  ipcMain.handle(
+    'containers:create',
+    (_e, opts: { name: string; persistent?: boolean; color?: string; icon?: string; group?: string; workspaceId?: string; template?: ContainerTemplate }) => {
+      const c = createContainerInternal(opts);
+      for (const u of c.startupUrls) {
+        createTabInternal(u, c.workspaceId ?? activeWorkspaceId, c.id);
+      }
+      return c;
+    }
+  );
+  ipcMain.handle('containers:update', (_e, id: string, patch: Partial<ContainerConfig>) => {
+    const c = containers.find((x) => x.id === id);
+    if (!c) return null;
+    Object.assign(c, patch);
+    c.lastActiveAt = new Date().toISOString();
+    void applyContainerProxy(c);
+    for (const t of tabs.filter((tb) => tb.containerId === c.id)) {
+      const v = views.get(t.id);
+      if (v) void applyViewEmulation(v.webContents, c);
+    }
+    saveContainers(containers);
+    broadcastState();
+    return c;
+  });
+  ipcMain.handle('containers:duplicate', (_e, id: string) => {
+    const src = containers.find((x) => x.id === id);
+    if (!src) return null;
+    return createContainerInternal({
+      name: `${src.name} (Copy)`,
+      persistent: src.persistent,
+      color: src.color,
+      icon: src.icon,
+      group: src.group,
+      workspaceId: src.workspaceId,
+      template: {
+        schemaVersion: '1.0',
+        id: 'dup',
+        name: src.name,
+        description: '',
+        color: src.color,
+        icon: src.icon,
+        group: src.group,
+        persistent: src.persistent,
+        lifecycle: src.lifecycle,
+        startupUrls: [...src.startupUrls],
+        profile: { ...src.profile },
+        proxy: { ...src.proxy },
+        network: { ...src.network },
+      },
+    });
+  });
+  ipcMain.handle('containers:set-default', (_e, id: string) => {
+    for (const c of containers) c.isDefault = c.id === id;
+    saveContainers(containers);
+    broadcastState();
+  });
+  ipcMain.handle('containers:set-workspace-default', (_e, workspaceId: string, containerId: string) => {
+    const ws = workspaces.find((w) => w.id === workspaceId);
+    if (ws) ws.defaultContainerId = containerId;
+    broadcastState();
+  });
+  ipcMain.handle('containers:suspend', (_e, id: string) => suspendContainerInternal(id));
+  ipcMain.handle('containers:resume', (_e, id: string) => {
+    const c = containers.find((x) => x.id === id && x.status !== 'destroyed');
+    if (!c) return false;
+    c.status = 'active';
+    c.lastActiveAt = new Date().toISOString();
+    saveContainers(containers);
+    broadcastState();
+    return true;
+  });
+  ipcMain.handle('containers:destroy', (_e, id: string) => destroyContainerInternal(id));
+  ipcMain.handle('containers:reopen-tab', (_e, tabId: string, targetContainerId: string) => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab) return false;
+    const oldView = views.get(tabId);
+    if (oldView) {
+      webContentsIdToTabId.delete(oldView.webContents.id);
+      try {
+        mainWindow?.contentView.removeChildView(oldView);
+      } catch {
+        // ignore
+      }
+      oldView.webContents.close();
+      views.delete(tabId);
+    }
+    tab.containerId = getContainerById(targetContainerId).id;
+    tab.isHibernated = false;
+    if (!isInternalPage(tab.url)) {
+      const view = createViewForTab(tab);
+      view.webContents.loadURL(tab.url).catch(() => {});
+    }
+    layoutViews();
+    broadcastState();
+    return true;
+  });
+  ipcMain.handle('containers:close-tabs', (_e, containerId: string) => {
+    const ids = tabs.filter((t) => t.containerId === containerId).map((t) => t.id);
+    for (const tid of ids) closeTabInternal(tid);
+  });
+  ipcMain.handle('containers:open-urls', (_e, containerId: string, urls: string[]) => {
+    const created: string[] = [];
+    for (const u of urls) {
+      const trimmed = u.trim();
+      if (!trimmed) continue;
+      created.push(createTabInternal(trimmed, activeWorkspaceId, containerId));
+    }
+    if (created[0]) activateTabInternal(created[0]);
+    return created;
+  });
+  ipcMain.handle('containers:templates-list', () => loadContainerTemplates());
+  ipcMain.handle('containers:templates-save', (_e, tpl: ContainerTemplate) => saveCustomContainerTemplate(tpl));
+  ipcMain.handle('containers:templates-delete', (_e, id: string) => deleteCustomContainerTemplate(id));
+  ipcMain.handle('containers:proxies-list', () => loadSavedProxies());
+  ipcMain.handle('containers:proxies-save', (_e, preset: SavedProxyPreset) => saveProxyPreset(preset));
+  ipcMain.handle('containers:proxy-test', (_e, proxy: ContainerConfig['proxy']) => testContainerProxy(proxy));
+  ipcMain.handle('containers:workers-list', () => listContainerWorkers());
+  ipcMain.handle('containers:workers-terminate', (_e, workerId: string) => terminateContainerWorker(workerId));
+  ipcMain.handle('containers:jobs-list', () => listParallelJobs());
+  ipcMain.handle('containers:jobs-max-concurrency', (_e, limit: number) => setMaxConcurrentJobs(limit));
+  ipcMain.handle('containers:jobs-control', (_e, jobId: string, action: 'cancel' | 'pause' | 'resume') =>
+    controlParallelJob(jobId, action)
+  );
+  ipcMain.handle('containers:jobs-enqueue-workflow', (_e, workflowId: string, containerId: string, priority = 1) => {
+    const wf = loadWorkflows().find((w) => w.id === workflowId);
+    if (!wf) return null;
+    return enqueueParallelJob(
+      { name: wf.name, kind: 'workflow', containerId, priority },
+      async () => {
+        const tabId = createTabInternal(NEWTAB_URL, activeWorkspaceId, containerId);
+        const rep = await runWorkflow(wf, { targetTabId: tabId }, getWorkflowBridge());
+        return `${rep.status} (${rep.completedSteps} ok, ${rep.failedSteps} failed)`;
+      }
+    );
+  });
+  ipcMain.handle('containers:jobs-enqueue-script', (_e, containerId: string, url: string, selector: string) => {
+    const c = getContainerById(containerId);
+    return enqueueParallelJob(
+      { name: `Extract ${url}`, kind: 'script', containerId: c.id, priority: 2 },
+      async () => {
+        const { entry, win } = acquireContainerWorker(c, sessionHooks, url);
+        try {
+          await win.loadURL(url);
+          const text = String(
+            (await win.webContents.executeJavaScript(
+              `document.querySelector(${JSON.stringify(selector || 'h1')})?.innerText || ''`
+            )) ?? ''
+          );
+          return text.slice(0, 120);
+        } finally {
+          releaseContainerWorker(entry.id);
+        }
+      }
+    );
+  });
+  ipcMain.handle('containers:resources', () => {
+    const netCounts = new Map<string, number>();
+    for (const n of networkLog) {
+      const t = tabs.find((tb) => tb.id === n.tabId);
+      if (t) netCounts.set(t.containerId, (netCounts.get(t.containerId) ?? 0) + 1);
+    }
+    return getContainerResources(containers, tabs, activeTabId, netCounts);
+  });
+  ipcMain.handle('containers:compare', async (_e, leftTabId: string, rightTabId: string) => {
+    const lv = views.get(leftTabId);
+    const rv = views.get(rightTabId);
+    const lt = tabs.find((t) => t.id === leftTabId);
+    const rt = tabs.find((t) => t.id === rightTabId);
+    if (!lv || !rv || !lt || !rt) return null;
+    const [left, right] = await Promise.all([
+      captureSideSnapshot(
+        lv.webContents,
+        lt.id,
+        getContainerById(lt.containerId),
+        networkLog.filter((n) => n.tabId === lt.id).length,
+        consoleLog.filter((c) => c.tabId === lt.id && c.level === 'error').length
+      ),
+      captureSideSnapshot(
+        rv.webContents,
+        rt.id,
+        getContainerById(rt.containerId),
+        networkLog.filter((n) => n.tabId === rt.id).length,
+        consoleLog.filter((c) => c.tabId === rt.id && c.level === 'error').length
+      ),
+    ]);
+    return buildComparisonResult(left, right);
+  });
+  ipcMain.handle('containers:sync-set', (_e, patch: Partial<SyncTestingState>) => {
+    Object.assign(syncTesting, patch);
+    broadcastState();
+    return { ...syncTesting };
+  });
+  ipcMain.handle('containers:sync-scroll', async (_e, y: number) => {
+    if (!syncTesting.active || syncTesting.paused || !syncTesting.syncScroll) return;
+    for (const tid of syncTesting.targetTabIds) {
+      const v = views.get(tid);
+      if (v) await v.webContents.executeJavaScript(`window.scrollTo(0, ${Number(y) || 0})`).catch(() => {});
+    }
+  });
+
+  // Local Data Workspace & Analytics Engine IPCs
+  syncDataScheduler();
+  ipcMain.handle('data:capabilities', () => getDataCapabilities());
+  ipcMain.handle('data:workspaces-list', () => loadDataWorkspaces());
+  ipcMain.handle('data:workspaces-save', (_e, list: DataWorkspace[]) => {
+    saveDataWorkspaces(list);
+    return loadDataWorkspaces();
+  });
+  ipcMain.handle('data:workspaces-create', (_e, name: string, description?: string) =>
+    createDataWorkspace(name, description)
+  );
+  ipcMain.handle('data:database-add', (_e, wsId: string, name: string, engine: DataEngineKind) =>
+    addDatabaseToWorkspace(wsId, name, engine)
+  );
+  ipcMain.handle('data:inspect-db', (_e, dbPath: string) => inspectDatabase(dbPath));
+  ipcMain.handle(
+    'data:execute-sql',
+    (_e, dbPath: string, sql: string, engine: DataEngineKind, opts?: { explain?: boolean; jobId?: string }) =>
+      executeSql(dbPath, sql, engine, opts)
+  );
+  ipcMain.handle('data:cancel-job', (_e, jobId: string) => cancelDataJob(jobId));
+  ipcMain.handle(
+    'data:query-page',
+    (_e, dbPath: string, table: string, opts: { limit?: number; offset?: number; sortCol?: string; sortDir?: string; search?: string }) =>
+      queryTablePage(dbPath, table, opts)
+  );
+  ipcMain.handle('data:mutate-grid', (_e, dbPath: string, table: string, payload: Record<string, unknown>) =>
+    mutateGrid(dbPath, table, payload)
+  );
+  ipcMain.handle(
+    'data:add-records',
+    (_e, wsIdOrName: string, dbIdOrName: string, tableName: string, records: Array<Record<string, unknown>>, mode: DataImportMode, uniqueKey?: string) =>
+      addToDataWorkspace(wsIdOrName, dbIdOrName, tableName, records, mode, uniqueKey)
+  );
+  ipcMain.handle('data:import-file', async (_e, dbPath: string, tableName: string, mode: DataImportMode) => {
+    if (!mainWindow) return { ok: false, error: 'No window' };
+    const picked = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      filters: [{ name: 'Data Files', extensions: ['csv', 'tsv', 'json', 'jsonl', 'xlsx', 'sqlite', 'db', 'html', 'xml', 'txt'] }],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return { ok: false, error: 'Cancelled' };
+    return importToDatabase(dbPath, tableName, mode, { filePath: picked.filePaths[0] });
+  });
+  ipcMain.handle(
+    'data:export-file',
+    async (_e, dbPath: string, format: DataExportFormat, defaultName: string, opts: { table?: string; sql?: string }) => {
+      if (!mainWindow) return { ok: false, error: 'No window' };
+      const res = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: `${defaultName || 'rosera-data'}.${format === 'markdown' ? 'md' : format}`,
+      });
+      if (res.canceled || !res.filePath) return { ok: false, error: 'Cancelled' };
+      const out = await exportFromDatabase(dbPath, format, res.filePath, opts);
+      return { ...out, filePath: res.filePath };
+    }
+  );
+  ipcMain.handle('data:profile', (_e, dbPath: string, table: string) => profileTable(dbPath, table));
+  ipcMain.handle('data:quality', (_e, dbPath: string, table: string) => scanTableQuality(dbPath, table));
+  ipcMain.handle(
+    'data:fuse',
+    (_e, dbPath: string, opts: { leftTable: string; rightTable: string; mode: 'join' | 'append' | 'fuzzy'; joinType?: 'inner' | 'left' | 'right' | 'outer'; leftKey?: string; rightKey?: string; threshold?: number; targetTable: string }) =>
+      fuseTables(dbPath, opts)
+  );
+  ipcMain.handle('data:python', (_e, dbPath: string, code: string, opts: { table?: string; sql?: string; targetTable?: string }) =>
+    runPythonTransform(dbPath, code, opts)
+  );
+  ipcMain.handle('data:snapshot-create', (_e, wsId: string, dbId: string, table: string, label: string) =>
+    createDatasetSnapshot(wsId, dbId, table, label)
+  );
+  ipcMain.handle('data:snapshot-diff', (_e, wsId: string, snapIdA: string, snapIdB: string, keyCol?: string) =>
+    diffDatasetSnapshots(wsId, snapIdA, snapIdB, keyCol)
+  );
+  ipcMain.handle('data:snapshot-restore', (_e, wsId: string, snapId: string) =>
+    restoreDatasetSnapshot(wsId, snapId)
+  );
+  ipcMain.handle('data:pipeline-run', (_e, wsId: string, pipelineId: string) =>
+    runDataPipeline(wsId, pipelineId)
+  );
+  ipcMain.handle(
+    'data:report-generate',
+    async (_e, dbPath: string, title: string, intro: string, sql: string, format: 'html' | 'markdown' | 'pdf') => {
+      if (!mainWindow) return { ok: false, error: 'No window' };
+      const res = await dialog.showSaveDialog(mainWindow, {
+        defaultPath: `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'report'}.${format === 'markdown' ? 'md' : format}`,
+      });
+      if (res.canceled || !res.filePath) return { ok: false, error: 'Cancelled' };
+      const out = await generateReportFile(dbPath, title, intro, sql, format, res.filePath);
+      return { ...out, filePath: res.filePath };
+    }
+  );
+  ipcMain.handle('data:schedules-list', () => loadDataSchedules());
+  ipcMain.handle('data:schedules-save', (_e, task: ScheduledDataTask) => saveDataSchedule(task));
+  ipcMain.handle('data:schedules-delete', (_e, id: string) => deleteDataSchedule(id));
+
+  // Rosera Visual Automation Builder & Graph Workflow Engine IPCs
+  ipcMain.handle('visual-wf:nodes-list', () => listNodeManifests());
+  ipcMain.handle('visual-wf:list', () => loadVisualWorkflows());
+  ipcMain.handle('visual-wf:save', (_e, wf: VisualWorkflowDefinition) => upsertVisualWorkflow(wf));
+  ipcMain.handle('visual-wf:delete', (_e, id: string) => deleteVisualWorkflow(id));
+  ipcMain.handle('visual-wf:validate', (_e, wf: VisualWorkflowDefinition) => validateVisualWorkflow(wf));
+  ipcMain.handle(
+    'visual-wf:run',
+    (
+      _e,
+      wf: VisualWorkflowDefinition,
+      opts: { targetTabId: string | null; inputVariables?: Record<string, unknown>; onlyNodeId?: string; fromNodeId?: string }
+    ) =>
+      runVisualWorkflow(wf, opts, getWorkflowBridge(), (rep) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('visual-wf:updated', rep);
+        }
+      })
+  );
+  ipcMain.handle(
+    'visual-wf:control',
+    (_e, executionId: string, action: 'pause' | 'resume' | 'step' | 'cancel') => {
+      if (action === 'pause') pauseVisualWorkflow(executionId);
+      else if (action === 'resume') resumeVisualWorkflow(executionId);
+      else if (action === 'step') stepVisualWorkflow(executionId);
+      else cancelVisualWorkflow(executionId);
+    }
+  );
+  ipcMain.handle('visual-wf:reports', () => loadVisualReports());
+  ipcMain.handle('visual-wf:webhooks', () => loadWebhookLogs());
+  ipcMain.handle('visual-wf:ai-generate', (_e, instruction: string) =>
+    generateWorkflowFromNaturalLanguage(instruction)
+  );
+
+  // Bidirectional Live JSON Editor & Page Manipulation Engine IPCs
+  ipcMain.handle('live-edit:extract-bound', async (_e, tabId: string, selector: string) => {
+    const v = views.get(tabId);
+    if (!v) return { ok: false, selector, xpath: '', tag: '', json: {}, bindings: [], error: 'Tab not open' };
+    return extractBoundElement(v.webContents, selector);
+  });
+  const emitLiveEditSync = (tabId: string, partial: Partial<LiveEditSyncEvent> = {}) => {
+    const v = views.get(tabId);
+    const ev: LiveEditSyncEvent = {
+      tabId,
+      selector: partial.selector ?? '',
+      propKind: partial.propKind ?? 'text',
+      propName: partial.propName ?? 'innerText',
+      originalValue: partial.originalValue ?? '',
+      newValue: partial.newValue ?? '',
+      innerHTML: partial.innerHTML,
+      outerHTML: partial.outerHTML,
+      overrideCount: getActiveOverrideCountForTab(tabId, v?.webContents.getURL()),
+      pageEditMode: isPageEditModeActive(tabId),
+      source: partial.source ?? 'json_panel',
+    };
+    mainWindow?.webContents.send('live-edit:updated', ev);
+  };
+
+  ipcMain.handle(
+    'live-edit:apply',
+    async (
+      _e,
+      tabId: string,
+      selector: string,
+      propKind: DomPropKind,
+      propName: string,
+      value: string,
+      mode: EditingMode = 'live_dom',
+      persistenceMode: OverridePersistenceMode = 'until_reset',
+      scope: OverrideScope = 'domain'
+    ) => {
+      const v = views.get(tabId);
+      if (!v) return { ok: false, error: 'Tab not open' };
+      const res = await applyDomEdit(v.webContents, tabId, selector, propKind, propName, value, mode, true, persistenceMode, scope);
+      if (res.ok) {
+        emitLiveEditSync(tabId, {
+          selector,
+          propKind,
+          propName,
+          originalValue: res.originalValue ?? '',
+          newValue: value,
+          innerHTML: res.innerHTML,
+          outerHTML: res.outerHTML,
+          source: 'json_panel',
+        });
+      }
+      return res;
+    }
+  );
+  ipcMain.handle('live-edit:highlight', async (_e, tabId: string, selector: string | null) => {
+    const v = views.get(tabId);
+    if (v) await highlightDomSelector(v.webContents, selector);
+  });
+  ipcMain.handle('live-edit:bulk-preview', async (_e, tabId: string, req: BulkEditRequest) => {
+    const v = views.get(tabId);
+    if (!v) return { matchCount: 0, samples: [] };
+    return previewBulkDomEdit(v.webContents, req);
+  });
+  ipcMain.handle('live-edit:bulk-apply', async (_e, tabId: string, req: BulkEditRequest) => {
+    const v = views.get(tabId);
+    if (!v) return { ok: false, updatedCount: 0, error: 'Tab not open' };
+    return applyBulkDomEdit(v.webContents, tabId, req);
+  });
+  ipcMain.handle('live-edit:undo', async (_e, tabId: string, changeId: string) => {
+    const v = views.get(tabId);
+    if (!v) return false;
+    return undoDomChange(v.webContents, changeId);
+  });
+  ipcMain.handle('live-edit:restore-all', async (_e, tabId: string) => {
+    const v = views.get(tabId);
+    if (!v) return 0;
+    const count = await resetTabOverrides(v.webContents, tabId);
+    emitLiveEditSync(tabId, { source: 'reset' });
+    return count;
+  });
+  ipcMain.handle('live-edit:history', (_e, tabId?: string) => getChangeHistory(tabId));
+  ipcMain.handle('live-edit:overrides-list', () => loadLocalOverrides());
+  ipcMain.handle('live-edit:overrides-save', (_e, ov: LocalPageOverride) => upsertLocalOverride(ov));
+  ipcMain.handle('live-edit:overrides-delete', (_e, id: string) => deleteLocalOverride(id));
+  ipcMain.handle('live-edit:mocks-list', () => loadSavedMocks());
+  ipcMain.handle('live-edit:mocks-save', (_e, mock: SavedApiMock) => upsertSavedMock(mock));
+  ipcMain.handle('live-edit:transactions', (_e, tabId?: string) => getEditTransactions(tabId));
+  ipcMain.handle('live-edit:undo-tx', async (_e, tabId: string, txId?: string) => {
+    const v = views.get(tabId);
+    return v ? undoTransaction(v.webContents, tabId, txId) : false;
+  });
+  ipcMain.handle('live-edit:redo-tx', async (_e, tabId: string, txId?: string) => {
+    const v = views.get(tabId);
+    return v ? redoTransaction(v.webContents, tabId, txId) : false;
+  });
+  ipcMain.handle('live-edit:dom-tree', async (_e, tabId: string, rootSelector?: string) => {
+    const v = views.get(tabId);
+    return v ? getDomTree(v.webContents, rootSelector) : null;
+  });
+  ipcMain.handle(
+    'live-edit:dom-op',
+    async (
+      _e,
+      tabId: string,
+      selector: string,
+      op: 'edit_html' | 'duplicate' | 'delete' | 'insert_child' | 'move_up' | 'move_down',
+      htmlPayload?: string
+    ) => {
+      const v = views.get(tabId);
+      return v ? performDomStructureOp(v.webContents, tabId, selector, op, htmlPayload) : { ok: false, error: 'Tab not open' };
+    }
+  );
+  ipcMain.handle('live-edit:edit-mode', async (_e, tabId: string, enabled: boolean) => {
+    const v = views.get(tabId);
+    if (v) {
+      await setLivePageEditMode(v.webContents, enabled, tabId);
+      emitLiveEditSync(tabId, { pageEditMode: enabled, source: 'json_panel' });
+    }
+  });
+  ipcMain.handle('live-edit:status', (_e, tabId: string) => {
+    const v = views.get(tabId);
+    return {
+      pageEditMode: isPageEditModeActive(tabId),
+      overrideCount: getActiveOverrideCountForTab(tabId, v?.webContents.getURL()),
+    };
+  });
+  ipcMain.handle(
+    'live-edit:reset-field',
+    async (_e, tabId: string, selector: string, propKind: DomPropKind, propName: string) => {
+      const v = views.get(tabId);
+      const count = await resetFieldOverride(v?.webContents, tabId, selector, propKind, propName);
+      emitLiveEditSync(tabId, { selector, propKind, propName, source: 'reset' });
+      return count;
+    }
+  );
+  ipcMain.handle('live-edit:reset-element', async (_e, tabId: string, selector: string) => {
+    const v = views.get(tabId);
+    const count = await resetElementOverrides(v?.webContents, tabId, selector);
+    emitLiveEditSync(tabId, { selector, source: 'reset' });
+    return count;
+  });
+  ipcMain.handle('live-edit:reset-page', async (_e, tabId: string) => {
+    const v = views.get(tabId);
+    const count = v ? await resetPageOverrides(v.webContents, tabId, v.webContents.getURL()) : 0;
+    emitLiveEditSync(tabId, { source: 'reset' });
+    return count;
+  });
+  ipcMain.handle('live-edit:reset-tab', async (_e, tabId: string) => {
+    const v = views.get(tabId);
+    const count = await resetTabOverrides(v?.webContents, tabId);
+    emitLiveEditSync(tabId, { source: 'reset' });
+    return count;
+  });
+  ipcMain.handle('live-edit:reset-all', async (_e, activeTabId?: string) => {
+    const count = await resetAllOverrides(views);
+    if (activeTabId) emitLiveEditSync(activeTabId, { source: 'reset' });
+    return count;
+  });
+  ipcMain.handle('live-edit:css-inspect', async (_e, tabId: string, selector: string) => {
+    const v = views.get(tabId);
+    return v ? inspectCssContext(v.webContents, selector) : { inlineStyles: {}, computedStyles: {}, matchedRules: [], cssVariables: {} };
+  });
+  ipcMain.handle('live-edit:css-var', async (_e, tabId: string, name: string, value: string) => {
+    const v = views.get(tabId);
+    if (v) await setCssVariable(v.webContents, name, value);
+  });
+  ipcMain.handle('live-edit:viewport', async (_e, tabId: string, width: number, height: number, dpr?: number) => {
+    const v = views.get(tabId);
+    if (v) await setResponsiveViewport(v.webContents, width, height, dpr);
+  });
+  ipcMain.handle('live-edit:eval-js', async (_e, tabId: string, selector: string, code: string) => {
+    const v = views.get(tabId);
+    return v ? evalWithSelected(v.webContents, selector, code) : { ok: false, result: '', error: 'Tab not open' };
+  });
+  ipcMain.handle('live-edit:app-state', async (_e, tabId: string, selector: string) => {
+    const v = views.get(tabId);
+    if (!v) return { frameworksDetected: [], devHooksAvailable: false, networkAssociations: [], note: '' };
+    const net = networkLog.filter((n) => n.tabId === tabId).slice(0, 30);
+    return inspectAppStateAndNetwork(v.webContents, selector, net);
+  });
+  ipcMain.handle('live-edit:checkpoint-create', async (_e, tabId: string, label: string) => {
+    const v = views.get(tabId);
+    return v ? createPageCheckpoint(v.webContents, tabId, label) : null;
+  });
+  ipcMain.handle('live-edit:checkpoint-list', (_e, tabId?: string) => listPageCheckpoints(tabId));
+  ipcMain.handle('live-edit:checkpoint-restore', async (_e, tabId: string, checkpointId: string) => {
+    const v = views.get(tabId);
+    return v ? restorePageCheckpoint(v.webContents, checkpointId) : false;
+  });
+  ipcMain.handle('live-edit:scenarios-list', () => loadScenarios());
+  ipcMain.handle('live-edit:scenarios-save', (_e, sc: LiveScenario) => saveScenario(sc));
+  ipcMain.handle('live-edit:scenarios-delete', (_e, id: string) => deleteScenario(id));
+  ipcMain.handle('live-edit:export-code', (_e, tabId: string, format: 'css' | 'js' | 'json') =>
+    exportTransactionsAsCode(tabId, format)
+  );
+  ipcMain.handle(
+    'live-edit:override-create',
+    async (_e, tabId: string, ov: LocalPageOverride, customMinutes?: number) => {
+      const v = views.get(tabId);
+      const entity = v ? await extractEntityBinding(v.webContents, ov.selector) : undefined;
+      const expiresAt = computeExpiresAt(ov.persistenceMode, customMinutes);
+      const next: LocalPageOverride = {
+        ...ov,
+        entity: ov.entity ?? entity,
+        expiresAt,
+        effectiveValue: ov.value,
+        status: ov.enabled ? 'active' : 'disabled',
+        appliedCount: 1,
+        lastAppliedAt: new Date().toISOString(),
+      };
+      return upsertLocalOverride(next);
+    }
+  );
+  ipcMain.handle('live-edit:override-toggle', async (_e, tabId: string, id: string, enabled: boolean) => {
+    const v = views.get(tabId);
+    const list = await toggleOverrideImmediate(v?.webContents, tabId, id, enabled);
+    emitLiveEditSync(tabId, { source: 'reset' });
+    return list;
+  });
+  ipcMain.handle(
+    'live-edit:override-extend',
+    (_e, id: string, mode: OverridePersistenceMode, customMinutes?: number) =>
+      extendOverridePersistence(id, mode, customMinutes)
+  );
+  ipcMain.handle('live-edit:override-sweep', async (_e, tabId?: string) => {
+    const v = tabId ? views.get(tabId) : undefined;
+    return sweepExpiredOverrides(v?.webContents, tabId);
+  });
+  ipcMain.handle('live-edit:scenario-activate', async (_e, tabId: string, scenarioId: string) => {
+    const v = views.get(tabId);
+    return v ? activateScenario(v.webContents, tabId, scenarioId) : 0;
+  });
+  ipcMain.handle('live-edit:scenario-deactivate', async (_e, tabId: string, scenarioId: string) => {
+    const v = views.get(tabId);
+    return v ? deactivateScenario(v.webContents, tabId, scenarioId) : 0;
+  });
+
   // Rosera Agent (NVIDIA Nemotron Multi-Step Autonomous Loop)
   ipcMain.handle(
     'agent:chat',
-    async (_e, tabId: string | null, messages: AgentChatMessage[]): Promise<AgentChatResult> => {
+    async (e, tabId: string | null, messages: AgentChatMessage[]): Promise<AgentChatResult> => {
       let currentTab = tabId ? tabs.find((t) => t.id === tabId) : undefined;
       const executedActions: string[] = [];
       const loopMessages: AgentChatMessage[] = [...messages];
@@ -2183,29 +3150,48 @@ app.whenReady().then(() => {
           ? `Origin: ${storageOv.origin}, Usage: ${storageOv.usageBytes}B / ${storageOv.quotaBytes}B (estimated), Counts: cookies=${storageOv.counts.cookies}, localStorage=${storageOv.counts.localStorage}, sessionStorage=${storageOv.counts.sessionStorage}, indexedDB=${storageOv.counts.indexedDB}, caches=${storageOv.counts.cacheStorage}, serviceWorkers=${storageOv.counts.serviceWorkers}`
           : '';
 
-        const llmRes = await callNemotronAgent(loopMessages, {
-          url: snap.url,
-          title: snap.title,
-          markdown: snap.markdown,
-          interactiveElements: snap.elements,
-          recentApis,
-          recentConsole,
-          realtimeSummary,
-          storageSummary,
-        });
+        const llmRes = await callNemotronAgent(
+          loopMessages,
+          {
+            url: snap.url,
+            title: snap.title,
+            markdown: snap.markdown,
+            interactiveElements: snap.elements,
+            recentApis,
+            recentConsole,
+            realtimeSummary,
+            storageSummary,
+          },
+          (delta, accumulated) => {
+            const cleanPartial = accumulated.replace(/\[ACTION:[\s\S]*$/g, '').trim();
+            e.sender.send('agent:stream-chunk', {
+              delta,
+              content: cleanPartial,
+              done: false,
+            });
+          }
+        );
 
         if (!llmRes.ok) {
+          e.sender.send('agent:stream-chunk', { delta: '', content: '', done: true });
           return { ok: false, reply: '', executedActions, error: llmRes.error };
         }
 
         const { cleanReply, actions } = extractAgentActions(llmRes.content);
         if (actions.length === 0) {
+          e.sender.send('agent:stream-chunk', { delta: '', content: cleanReply, done: true });
           return {
             ok: true,
             reply: cleanReply || (executedActions.length ? 'Done.' : ''),
             executedActions,
           };
         }
+        e.sender.send('agent:stream-chunk', {
+          delta: '',
+          content: cleanReply,
+          status: 'Executing browser actions...',
+          done: false,
+        });
 
         const stepResults: string[] = [];
         for (const act of actions) {
@@ -2369,6 +3355,47 @@ app.whenReady().then(() => {
             } else {
               stepResults.push(`Extraction template "${act.templateId}" not found.`);
             }
+          } else if (act.type === 'open_container_manager') {
+            mainWindow?.webContents.send('browser:shortcut', 'open-container-manager');
+            executedActions.push('Opened Container Manager');
+            stepResults.push('Opened Multi-Session Container Manager.');
+          } else if (act.type === 'list_containers') {
+            const summary = containers
+              .filter((c) => c.status !== 'destroyed')
+              .map((c) => `${c.id}: ${c.name} (${c.persistent ? 'persistent' : 'temp'}, ${c.status})`);
+            executedActions.push('Listed containers');
+            stepResults.push(`Available containers:\n${summary.join('\n')}`);
+          } else if (act.type === 'create_container') {
+            const c = createContainerInternal({
+              name: act.name || 'Agent Container',
+              persistent: act.persistent ?? false,
+            });
+            executedActions.push(`Created container "${c.name}" (${c.id})`);
+            stepResults.push(`Created container ${c.id} ("${c.name}").`);
+          } else if (act.type === 'open_in_container' && act.url) {
+            const cid = getContainerById(act.containerId).id;
+            const newId = createTabInternal(act.url, activeWorkspaceId, cid);
+            activateTabInternal(newId);
+            currentTab = tabs.find((t) => t.id === newId);
+            executedActions.push(`Opened ${act.url} in container ${cid}`);
+            stepResults.push(`Opened ${act.url} in tab ${newId} (container ${cid}).`);
+          } else if (act.type === 'open_data_workspace') {
+            mainWindow?.webContents.send('browser:shortcut', 'open-data-workspace');
+            executedActions.push('Opened Local Data Workspace');
+            stepResults.push('Opened Local Data Workspace.');
+          } else if (act.type === 'data_query' && act.sql) {
+            const { db } = resolveDb(act.workspace || 'Research');
+            const res = await executeSql(db.filePath, act.sql, db.engine);
+            executedActions.push(`Executed SQL (${res.rowCount} rows)`);
+            stepResults.push(
+              res.ok
+                ? `SQL returned ${res.rowCount} row(s) in ${res.durationMs}ms: ${JSON.stringify(res.rows.slice(0, 10))}`
+                : `SQL Error: ${res.error}`
+            );
+          } else if (act.type === 'open_visual_builder') {
+            mainWindow?.webContents.send('browser:shortcut', 'open-visual-builder');
+            executedActions.push('Opened Visual Automation Builder');
+            stepResults.push('Opened Rosera Visual Automation Builder.');
           }
         }
 
@@ -2403,6 +3430,15 @@ app.whenReady().then(() => {
   });
 
   createWindow();
+});
+
+app.on('before-quit', () => {
+  cleanupOverridesOnBrowserClose();
+  for (const c of containers) {
+    if (!c.persistent) {
+      void destroyContainerData(c);
+    }
+  }
 });
 
 app.on('window-all-closed', () => {

@@ -46,7 +46,13 @@ export type WorkflowActionType =
   | 'switch_tab'
   | 'close_tab'
   | 'screenshot'
-  | 'pdf';
+  | 'pdf'
+  | 'create_container'
+  | 'select_container'
+  | 'destroy_container'
+  | 'data_query'
+  | 'data_insert'
+  | 'data_pipeline';
 
 export type WaitConditionKind =
   | 'appear'
@@ -97,6 +103,7 @@ export interface WorkflowStep {
   notes?: string;
   group?: string;
   tabAlias?: string;
+  containerId?: string;
   target?: TargetLocator;
   dropTarget?: TargetLocator;
   value?: string;

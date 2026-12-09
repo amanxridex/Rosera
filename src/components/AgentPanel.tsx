@@ -34,12 +34,25 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [streamingContent, setStreamingContent] = useState('');
+  const [streamStatus, setStreamStatus] = useState('');
   const listRef = useRef<HTMLDivElement>(null);
   const lastHandledPromptId = useRef<number>(0);
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, loading]);
+  }, [messages, loading, streamingContent]);
+
+  useEffect(() => {
+    return window.rosera.onAgentStreamChunk((chunk) => {
+      if (chunk.done) {
+        setStreamStatus('');
+        return;
+      }
+      if (chunk.status) setStreamStatus(chunk.status);
+      if (chunk.content) setStreamingContent(chunk.content);
+    });
+  }, []);
 
   const sendMessage = async (text: string) => {
     const trimmed = text.trim();
@@ -48,6 +61,8 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
     const nextHistory: DisplayMessage[] = [...messages, { role: 'user', content: trimmed }];
     setMessages(nextHistory);
     setInput('');
+    setStreamingContent('');
+    setStreamStatus('');
     setLoading(true);
 
     const apiMessages: AgentChatMessage[] = nextHistory.map((m) => ({
@@ -57,6 +72,8 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
 
     const res = await window.rosera.agentChat(activeTab?.id ?? null, apiMessages);
     setLoading(false);
+    setStreamingContent('');
+    setStreamStatus('');
 
     if (!res.ok) {
       setMessages((prev) => [
@@ -89,7 +106,7 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
         <div className="agent-title-group">
           <RoseraLogo size={16} className="agent-logo" />
           <span className="agent-title">Rosera Agent</span>
-          <span className="agent-model-pill">Nemotron</span>
+          <span className="agent-model-pill">Live SSE</span>
         </div>
         <button type="button" className="icon-btn-sm" onClick={onClose} title="Close Agent">
           <CloseIcon size={13} />
@@ -125,7 +142,13 @@ export const AgentPanel: React.FC<AgentPanelProps> = ({
         ))}
         {loading && (
           <div className="agent-msg is-assistant">
-            <div className="agent-thinking">Thinking with Nemotron...</div>
+            {streamingContent ? (
+              <div className="agent-msg-text">{streamingContent}</div>
+            ) : (
+              <div className="agent-thinking">
+                {streamStatus || 'Thinking with Rosera Agent...'}
+              </div>
+            )}
           </div>
         )}
       </div>

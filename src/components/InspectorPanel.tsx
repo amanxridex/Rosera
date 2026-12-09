@@ -12,6 +12,9 @@ interface InspectorPanelProps {
   onOpenStorage: () => void;
   onOpenWorkflow: () => void;
   onOpenExtraction: () => void;
+  onOpenContainers: () => void;
+  onOpenDataWorkspace: () => void;
+  onOpenVisualBuilder: () => void;
 }
 
 type PanelTab = 'scraper' | 'network' | 'console' | 'inject' | 'shield';
@@ -48,6 +51,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onOpenStorage,
   onOpenWorkflow,
   onOpenExtraction,
+  onOpenContainers,
+  onOpenDataWorkspace,
+  onOpenVisualBuilder,
 }) => {
   const [tab, setTab] = useState<PanelTab>('network');
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
@@ -165,6 +171,30 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn-mini"
+          onClick={onOpenVisualBuilder}
+          title="Open Visual Automation Builder"
+        >
+          Builder
+        </button>
+        <button
+          type="button"
+          className="btn-mini"
+          onClick={onOpenDataWorkspace}
+          title="Open Local Data Workspace & Analytics"
+        >
+          Data
+        </button>
+        <button
+          type="button"
+          className="btn-mini"
+          onClick={onOpenContainers}
+          title="Open Multi-Session Container Manager"
+        >
+          Containers
+        </button>
         <button
           type="button"
           className="btn-mini"

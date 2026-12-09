@@ -23,6 +23,9 @@ import { SplashScreen } from './components/SplashScreen';
 import { StorageExplorer } from './components/StorageExplorer';
 import { WorkflowStudio } from './components/WorkflowStudio';
 import { ExtractionStudio } from './components/ExtractionStudio';
+import { ContainerManager } from './components/ContainerManager';
+import { DataWorkspace } from './components/DataWorkspace';
+import { VisualAutomationBuilder } from './components/VisualAutomationBuilder';
 import type {
   BrowserState,
   PagePayloadsResult,
@@ -55,6 +58,9 @@ export const App: React.FC = () => {
   const [storageOpen, setStorageOpen] = useState(false);
   const [workflowOpen, setWorkflowOpen] = useState(false);
   const [extractionOpen, setExtractionOpen] = useState(false);
+  const [containerOpen, setContainerOpen] = useState(false);
+  const [dataOpen, setDataOpen] = useState(false);
+  const [builderOpen, setBuilderOpen] = useState(false);
   const [recorder, setRecorder] = useState<RecorderState>({
     status: 'idle',
     startedAt: null,
@@ -111,6 +117,12 @@ export const App: React.FC = () => {
         setWorkflowOpen(true);
       } else if (action === 'open-extraction-studio') {
         setExtractionOpen(true);
+      } else if (action === 'open-container-manager') {
+        setContainerOpen(true);
+      } else if (action === 'open-data-workspace') {
+        setDataOpen(true);
+      } else if (action === 'open-visual-builder') {
+        setBuilderOpen(true);
       }
     });
 
@@ -127,6 +139,11 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const [liveEditStatus, setLiveEditStatus] = useState<{ pageEditMode: boolean; overrideCount: number }>({
+    pageEditMode: false,
+    overrideCount: 0,
+  });
+
   useEffect(() => {
     if (rightPanel !== 'none') {
       setLastRightPanel(rightPanel);
@@ -137,6 +154,23 @@ export const App: React.FC = () => {
     if (!state || !state.activeTabId) return null;
     return state.tabs.find((t) => t.id === state.activeTabId) ?? null;
   }, [state]);
+
+  useEffect(() => {
+    if (!activeTab?.id) {
+      setLiveEditStatus({ pageEditMode: false, overrideCount: 0 });
+      return;
+    }
+    void window.rosera.getLiveEditStatus(activeTab.id).then(setLiveEditStatus);
+  }, [activeTab?.id, activeTab?.url]);
+
+  useEffect(() => {
+    const unsub = window.rosera.onLiveEditUpdated((ev) => {
+      if (activeTab?.id && ev.tabId === activeTab.id) {
+        setLiveEditStatus({ pageEditMode: ev.pageEditMode, overrideCount: ev.overrideCount });
+      }
+    });
+    return unsub;
+  }, [activeTab?.id]);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -176,7 +210,10 @@ export const App: React.FC = () => {
         realtimeOpen ||
         storageOpen ||
         workflowOpen ||
-        extractionOpen,
+        extractionOpen ||
+        containerOpen ||
+        dataOpen ||
+        builderOpen,
     };
     const key = JSON.stringify(bounds);
     if (key === lastBoundsKeyRef.current) return;
@@ -192,6 +229,9 @@ export const App: React.FC = () => {
     storageOpen,
     workflowOpen,
     extractionOpen,
+    containerOpen,
+    dataOpen,
+    builderOpen,
   ]);
 
   useEffect(() => {
@@ -443,6 +483,51 @@ export const App: React.FC = () => {
         </form>
 
         <div className="navbar-right">
+          {(liveEditStatus.pageEditMode || liveEditStatus.overrideCount > 0) && activeTab && (
+            <div
+              className="shield-pill is-on"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, paddingRight: 4 }}
+              title="Rosera Live Edit & Persistence Status"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  window.rosera.setLivePageEditMode(activeTab.id, !liveEditStatus.pageEditMode)
+                }
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'inherit',
+                  fontSize: 11,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  padding: 0,
+                }}
+                title="Toggle Direct Page Edit Mode"
+              >
+                {liveEditStatus.pageEditMode ? 'Editing ON' : 'Modified'} · {liveEditStatus.overrideCount} · Persisted
+              </button>
+              {liveEditStatus.overrideCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => window.rosera.resetPageOverrides(activeTab.id)}
+                  style={{
+                    background: 'rgba(255,46,147,0.16)',
+                    border: 'none',
+                    borderRadius: 999,
+                    color: 'var(--pink-600)',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    padding: '2px 7px',
+                    cursor: 'pointer',
+                  }}
+                  title="Reset active modifications on current page"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          )}
           <button
             type="button"
             className={`shield-pill ${state.privacy.shieldEnabled ? 'is-on' : ''}`}
@@ -545,6 +630,7 @@ export const App: React.FC = () => {
                 const isSecondary =
                   state.splitView.enabled && state.splitView.secondaryTabId === tab.id;
                 const isActive = tab.id === state.activeTabId;
+                const ctn = state.containers?.find((c) => c.id === tab.containerId);
 
                 return (
                   <div
@@ -553,7 +639,19 @@ export const App: React.FC = () => {
                       tab.isHibernated ? 'is-hibernated' : ''
                     }`}
                     onClick={() => window.rosera.activateTab(tab.id)}
+                    title={ctn ? `Container: ${ctn.name}` : undefined}
                   >
+                    {ctn && !ctn.isDefault && (
+                      <span
+                        style={{
+                          width: 6,
+                          height: 6,
+                          borderRadius: 999,
+                          background: ctn.color,
+                          flexShrink: 0,
+                        }}
+                      />
+                    )}
                     {tab.favicon ? (
                       <img src={tab.favicon} alt="" className="tab-favicon" />
                     ) : (
@@ -717,6 +815,9 @@ export const App: React.FC = () => {
               onOpenStorage={() => setStorageOpen(true)}
               onOpenWorkflow={() => setWorkflowOpen(true)}
               onOpenExtraction={() => setExtractionOpen(true)}
+              onOpenContainers={() => setContainerOpen(true)}
+              onOpenDataWorkspace={() => setDataOpen(true)}
+              onOpenVisualBuilder={() => setBuilderOpen(true)}
               onOpenReplay={(r) => {
                 setReplayInitialReq(r ?? null);
                 setReplayOpen(true);
@@ -749,6 +850,7 @@ export const App: React.FC = () => {
 
           {lastRightPanel === 'payloads' && (
             <PayloadsPanel
+              tabId={activeTab?.id ?? null}
               result={payloadsResult}
               loading={payloadsLoading}
               onClose={() => setRightPanel('none')}
@@ -780,6 +882,9 @@ export const App: React.FC = () => {
         onOpenStorage={() => setStorageOpen(true)}
         onOpenWorkflow={() => setWorkflowOpen(true)}
         onOpenExtraction={() => setExtractionOpen(true)}
+        onOpenContainers={() => setContainerOpen(true)}
+        onOpenDataWorkspace={() => setDataOpen(true)}
+        onOpenVisualBuilder={() => setBuilderOpen(true)}
       />
 
       <ReplayStudio
@@ -825,6 +930,31 @@ export const App: React.FC = () => {
           setAgentPendingPrompt({ id: Date.now(), text: promptText });
           setRightPanel('agent');
         }}
+      />
+
+      <ContainerManager
+        open={containerOpen}
+        state={state}
+        onClose={() => setContainerOpen(false)}
+        onAskAgent={(promptText) => {
+          setAgentPendingPrompt({ id: Date.now(), text: promptText });
+          setRightPanel('agent');
+        }}
+      />
+
+      <DataWorkspace
+        open={dataOpen}
+        onClose={() => setDataOpen(false)}
+        onAskAgent={(promptText) => {
+          setAgentPendingPrompt({ id: Date.now(), text: promptText });
+          setRightPanel('agent');
+        }}
+      />
+
+      <VisualAutomationBuilder
+        open={builderOpen}
+        activeTabId={activeTab?.id ?? null}
+        onClose={() => setBuilderOpen(false)}
       />
 
       {recorder.status !== 'idle' && !workflowOpen && (

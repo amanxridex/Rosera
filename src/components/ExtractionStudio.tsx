@@ -397,6 +397,17 @@ export const ExtractionStudio: React.FC<ExtractionStudioProps> = ({
             <button className="rosera-btn-ghost" onClick={handleSaveTemplate}>
               Save Template
             </button>
+            <button
+              className="rosera-btn-ghost"
+              disabled={records.length === 0}
+              onClick={async () => {
+                const tbl = template.name.toLowerCase().replace(/[^a-z0-9]+/g, '_') || 'extracted_data';
+                const res = await window.rosera.addToDataWorkspace('Research', 'main', tbl, records, 'append');
+                setStatusMsg(res.ok ? `Added ${res.inserted} row(s) to ${res.workspaceName}.${res.table}` : 'Failed to add');
+              }}
+            >
+              Add to Data Workspace
+            </button>
             <button className="rosera-btn-primary" onClick={() => handleRunJob(false)} disabled={!activeTabId}>
               Run Extraction
             </button>

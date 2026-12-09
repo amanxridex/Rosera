@@ -30,10 +30,22 @@ export interface AgentAction {
     | 'open_storage_explorer'
     | 'open_workflow_studio'
     | 'open_extraction_studio'
+    | 'open_container_manager'
+    | 'list_containers'
+    | 'create_container'
+    | 'open_in_container'
+    | 'open_data_workspace'
+    | 'data_query'
+    | 'open_visual_builder'
     | 'run_workflow'
     | 'run_extraction_template';
   workflowId?: string;
   templateId?: string;
+  containerId?: string;
+  workspace?: string;
+  sql?: string;
+  name?: string;
+  persistent?: boolean;
   url?: string;
   selector?: string;
   target?: string;
@@ -83,6 +95,13 @@ When you need to interact with the browser, output one or more <rosera-action> J
 <rosera-action>{"type":"replay_request","method":"GET","url":"https://api.example.com/data"}</rosera-action>
 <rosera-action>{"type":"open_replay_studio","method":"GET","url":"https://api.example.com/data"}</rosera-action>
 <rosera-action>{"type":"open_extraction_studio"}</rosera-action>
+<rosera-action>{"type":"open_container_manager"}</rosera-action>
+<rosera-action>{"type":"list_containers"}</rosera-action>
+<rosera-action>{"type":"create_container","name":"Isolated Test","persistent":false}</rosera-action>
+<rosera-action>{"type":"open_in_container","containerId":"ctn-default","url":"https://example.com"}</rosera-action>
+<rosera-action>{"type":"open_data_workspace"}</rosera-action>
+<rosera-action>{"type":"data_query","workspace":"Research","sql":"SELECT name FROM sqlite_master WHERE type='table'"}</rosera-action>
+<rosera-action>{"type":"open_visual_builder"}</rosera-action>
 <rosera-action>{"type":"run_extraction_template","templateId":"template-id-or-name"}</rosera-action>
 
 Note: "target" accepts either an @ref from the Interactive Elements list (e.g. "@3") or a CSS selector.
@@ -112,7 +131,8 @@ export function extractAgentActions(raw: string): { cleanReply: string; actions:
 
 export async function callNemotronAgent(
   messages: AgentMessage[],
-  context: AgentPageContext
+  context: AgentPageContext,
+  onToken?: (delta: string, accumulated: string) => void
 ): Promise<{ ok: boolean; content: string; error?: string }> {
   const contextBlock = [
     `Active Tab URL: ${context.url}`,
@@ -137,6 +157,7 @@ export async function callNemotronAgent(
     .filter(Boolean)
     .join('\n\n');
 
+  const useStream = typeof onToken === 'function';
   const payload = {
     model: NEMOTRON_MODEL,
     messages: [
@@ -145,6 +166,7 @@ export async function callNemotronAgent(
     ],
     temperature: 0.25,
     max_tokens: 4096,
+    ...(useStream ? { stream: true } : {}),
   };
 
   try {
@@ -159,7 +181,42 @@ export async function callNemotronAgent(
 
     if (!res.ok) {
       const errText = await res.text();
-      return { ok: false, content: '', error: `Nemotron API ${res.status}: ${errText.slice(0, 200)}` };
+      return { ok: false, content: '', error: `Rosera Agent API ${res.status}: ${errText.slice(0, 200)}` };
+    }
+
+    if (useStream && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      let fullContent = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? '';
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(dataStr) as {
+              choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+            };
+            const delta = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? '';
+            if (delta) {
+              fullContent += delta;
+              onToken(delta, fullContent);
+            }
+          } catch {
+            // ignore partial/non-JSON SSE comment frames
+          }
+        }
+      }
+      return { ok: true, content: fullContent };
     }
 
     const data = (await res.json()) as {

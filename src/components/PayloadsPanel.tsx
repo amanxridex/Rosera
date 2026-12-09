@@ -5,6 +5,7 @@ import type { NetworkEntry, PagePayloadsResult, ReplayRequest } from '../types';
 import { networkEntryToReplayRequest } from '../utils/replay-utils';
 
 interface PayloadsPanelProps {
+  tabId?: string | null;
   result: PagePayloadsResult | null;
   loading: boolean;
   onClose: () => void;
@@ -35,6 +36,7 @@ function tryFormat(raw?: string): string {
 }
 
 export const PayloadsPanel: React.FC<PayloadsPanelProps> = ({
+  tabId,
   result,
   loading,
   onClose,
@@ -46,6 +48,10 @@ export const PayloadsPanel: React.FC<PayloadsPanelProps> = ({
   const [selected, setSelected] = useState<NetworkEntry | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>('response');
   const [copied, setCopied] = useState(false);
+  const [mockEditing, setMockEditing] = useState(false);
+  const [mockBody, setMockBody] = useState('');
+  const [mockStatus, setMockStatus] = useState(200);
+  const [mockNotice, setMockNotice] = useState('');
 
   const entries = result?.entries ?? [];
 
@@ -239,6 +245,17 @@ export const PayloadsPanel: React.FC<PayloadsPanelProps> = ({
                 <button
                   type="button"
                   className="btn-mini"
+                  onClick={() => {
+                    setMockBody(selected.responseBody ? tryFormat(selected.responseBody) : '{}');
+                    setMockStatus(selected.statusCode || 200);
+                    setMockEditing(!mockEditing);
+                  }}
+                >
+                  {mockEditing ? 'Close Mock' : 'Mock Response'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-mini"
                   onClick={() =>
                     onOpenReplay(networkEntryToReplayRequest(selected, selected.responseBody))
                   }
@@ -246,6 +263,50 @@ export const PayloadsPanel: React.FC<PayloadsPanelProps> = ({
                   Open in Replay Studio
                 </button>
               </div>
+
+              {mockEditing && (
+                <div style={{ padding: 10, borderRadius: 10, background: 'var(--bg-subtle)', marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn-mini" onClick={() => { setMockStatus(200); setMockBody('[]'); }}>Empty State</button>
+                    <button type="button" className="btn-mini" onClick={() => { setMockStatus(500); setMockBody('{"error":"Simulated 500 error"}'); }}>Error 500</button>
+                    <button
+                      type="button"
+                      className="btn-pink-sm"
+                      onClick={async () => {
+                        if (!tabId) return;
+                        await window.rosera.setMockRule(tabId, {
+                          enabled: true,
+                          urlPattern: selected.url,
+                          statusCode: mockStatus,
+                          body: mockBody,
+                        });
+                        setMockNotice('Active CDP Mock applied for next request.');
+                      }}
+                    >
+                      Apply Local Mock
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-light-sm"
+                      onClick={async () => {
+                        if (!tabId) return;
+                        await window.rosera.setMockRule(tabId, { enabled: false, urlPattern: '', statusCode: 200, body: '' });
+                        setMockNotice('Restored original network response.');
+                      }}
+                    >
+                      Restore Network
+                    </button>
+                  </div>
+                  <textarea
+                    className="insp-input"
+                    rows={6}
+                    style={{ fontFamily: 'monospace', fontSize: 11 }}
+                    value={mockBody}
+                    onChange={(e) => setMockBody(e.target.value)}
+                  />
+                  {mockNotice && <div style={{ fontSize: 11, color: 'var(--pink-600)' }}>{mockNotice}</div>}
+                </div>
+              )}
 
               {detailTab === 'response' && (
                 <pre className="net-detail-pre">

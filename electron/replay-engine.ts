@@ -303,7 +303,8 @@ export function cancelReplayExecution(executionId: string): boolean {
 export async function executeReplayRequest(
   executionId: string,
   req: ReplayRequest,
-  env?: ReplayEnvironment | null
+  env?: ReplayEnvironment | null,
+  targetSession?: Electron.Session
 ): Promise<ReplayResponse> {
   const start = Date.now();
   const redirectHistory: RedirectHop[] = [];
@@ -341,7 +342,7 @@ export async function executeReplayRequest(
     const netReq = net.request({
       method: req.method,
       url: prepared.url,
-      session: session.defaultSession,
+      session: targetSession ?? session.defaultSession,
       useSessionCookies: req.useSessionAuth,
       redirect: req.followRedirects ? 'follow' : 'manual',
     });
@@ -751,7 +752,8 @@ export async function executeStreamingRequest(
     done: boolean;
     status: 'streaming' | 'completed' | 'interrupted' | 'failed';
     error?: string;
-  }) => void
+  }) => void,
+  targetSession?: Electron.Session
 ): Promise<ReplayResponse> {
   const start = Date.now();
   const redirectHistory: RedirectHop[] = [];
@@ -804,7 +806,7 @@ export async function executeStreamingRequest(
     const netReq = net.request({
       method: req.method,
       url: prepared.url,
-      session: session.defaultSession,
+      session: targetSession ?? session.defaultSession,
       useSessionCookies: req.useSessionAuth,
       redirect: req.followRedirects ? 'follow' : 'manual',
     });

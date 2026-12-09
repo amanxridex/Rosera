@@ -16,6 +16,9 @@ interface CommandPaletteProps {
   onOpenStorage: () => void;
   onOpenWorkflow: () => void;
   onOpenExtraction: () => void;
+  onOpenContainers: () => void;
+  onOpenDataWorkspace: () => void;
+  onOpenVisualBuilder: () => void;
 }
 
 interface PaletteItem {
@@ -40,6 +43,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenStorage,
   onOpenWorkflow,
   onOpenExtraction,
+  onOpenContainers,
+  onOpenDataWorkspace,
+  onOpenVisualBuilder,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -72,6 +78,36 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         badge: 'Action',
         run: () => {
           onToggleSplit();
+          onClose();
+        },
+      },
+      {
+        id: 'act-visual-builder',
+        label: 'Open Visual Automation Builder',
+        sublabel: 'Infinite node canvas connecting browser, API, extraction, data, containers & AI',
+        badge: 'Nodes',
+        run: () => {
+          onOpenVisualBuilder();
+          onClose();
+        },
+      },
+      {
+        id: 'act-data-ws',
+        label: 'Open Local Data Workspace & Analytics',
+        sublabel: 'SQLite/DuckDB SQL editor, visual query builder, profiling, charts & pipelines',
+        badge: 'Data',
+        run: () => {
+          onOpenDataWorkspace();
+          onClose();
+        },
+      },
+      {
+        id: 'act-containers',
+        label: 'Open Multi-Session Container Manager',
+        sublabel: 'Isolated browser profiles, multi-account tabs, proxies, worker pool & comparison',
+        badge: 'Env',
+        run: () => {
+          onOpenContainers();
           onClose();
         },
       },
