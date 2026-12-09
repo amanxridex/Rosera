@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+rust-extractor/target/
+rosera-workflow-reports.json
+rosera-workflows.json
+rosera-replay.json
+rosera-realtime-sessions.json
+rosera-storage-snapshots.json
+*.log
+.env
+.DS_Store
